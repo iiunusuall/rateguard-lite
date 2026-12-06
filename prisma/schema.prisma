@@ -1,0 +1,54 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  apiKeys      ApiKey[]
+}
+
+enum ApiKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+model ApiKey {
+  id                String           @id @default(cuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name              String
+  keyPrefix         String
+  keyHash           String           @unique
+  status            ApiKeyStatus     @default(ACTIVE)
+  requestsPerMinute Int              @default(60)
+  requestsPerDay    Int              @default(10000)
+  expiresAt         DateTime?
+  lastUsedAt        DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  auditLogs         ApiKeyAuditLog[]
+
+  @@index([userId, status])
+  @@index([keyPrefix])
+}
+
+model ApiKeyAuditLog {
+  id        String   @id @default(cuid())
+  apiKeyId  String
+  apiKey    ApiKey   @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+  action    String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([apiKeyId, createdAt])
+}
