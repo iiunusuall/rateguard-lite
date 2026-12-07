@@ -9,11 +9,17 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreatePolicyDto } from './dto/create-policy.dto';
 import { UpdatePolicyDto } from './dto/update-policy.dto';
+import { SimulatePolicyDto } from './dto/simulate-policy.dto';
 import {
   isAdvancedRateLimitSchemaReady,
   policySelect,
 } from '../rate-limit/advanced-schema';
 import type { ExtraWindowDto } from '../rate-limit/dto/extra-window.dto';
+import {
+  simulatePolicyEvaluation,
+  type SimulatePolicyInput,
+  type SimulateRuleInput,
+} from './policy-simulate.util';
 
 @Injectable()
 export class PoliciesService {
@@ -96,6 +102,144 @@ export class PoliciesService {
       where: { projectId },
       orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
       select: policySelect(advanced),
+    });
+  }
+
+  /**
+   * Policy Studio dry-run: resolve windows for a draft (and optional saved policy
+   * rules) without Redis increments or persistence.
+   */
+  async simulate(orgId: string, projectId: string, dto: SimulatePolicyDto) {
+    await this.assertProjectInOrg(orgId, projectId);
+
+    let policyDraft: SimulatePolicyInput | null = dto.policy
+      ? {
+          name: dto.policy.name,
+          description: dto.policy.description ?? null,
+          status: dto.policy.status,
+          shortLimit: dto.policy.shortLimit,
+          shortWindowSeconds: dto.policy.shortWindowSeconds,
+          longLimit: dto.policy.longLimit,
+          longWindowSeconds: dto.policy.longWindowSeconds,
+          extraWindows: dto.policy.extraWindows ?? null,
+          burstLimit: dto.policy.burstLimit ?? null,
+          burstWindowSeconds: dto.policy.burstWindowSeconds ?? null,
+          quotaLimit: dto.policy.quotaLimit ?? null,
+          quotaPeriodSeconds: dto.policy.quotaPeriodSeconds ?? null,
+        }
+      : null;
+
+    const rules: SimulateRuleInput[] = [];
+
+    if (dto.policyId) {
+      const saved = await this.get(orgId, projectId, dto.policyId);
+      if (!policyDraft) {
+        policyDraft = {
+          name: saved.name,
+          description: saved.description,
+          status: saved.status as 'ACTIVE' | 'INACTIVE',
+          shortLimit: saved.shortLimit,
+          shortWindowSeconds: saved.shortWindowSeconds,
+          longLimit: saved.longLimit,
+          longWindowSeconds: saved.longWindowSeconds,
+          extraWindows:
+            'extraWindows' in saved
+              ? ((saved as { extraWindows?: unknown }).extraWindows as SimulatePolicyInput['extraWindows'])
+              : null,
+          burstLimit:
+            'burstLimit' in saved
+              ? ((saved as { burstLimit?: number | null }).burstLimit ?? null)
+              : null,
+          burstWindowSeconds:
+            'burstWindowSeconds' in saved
+              ? ((saved as { burstWindowSeconds?: number | null })
+                  .burstWindowSeconds ?? null)
+              : null,
+          quotaLimit:
+            'quotaLimit' in saved
+              ? ((saved as { quotaLimit?: number | null }).quotaLimit ?? null)
+              : null,
+          quotaPeriodSeconds:
+            'quotaPeriodSeconds' in saved
+              ? ((saved as { quotaPeriodSeconds?: number | null })
+                  .quotaPeriodSeconds ?? null)
+              : null,
+        };
+      }
+
+      const advanced = await isAdvancedRateLimitSchemaReady(this.prisma);
+      if (advanced) {
+        try {
+          const persisted = await this.prisma.rateLimitRule.findMany({
+            where: {
+              projectId,
+              status: PolicyStatus.ACTIVE,
+              OR: [{ policyId: null }, { policyId: dto.policyId }],
+            },
+            orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
+          });
+          for (const rule of persisted) {
+            rules.push({
+              id: rule.id,
+              name: rule.name,
+              priority: rule.priority,
+              scope: rule.scope,
+              matchMethod: rule.matchMethod,
+              matchPathPrefix: rule.matchPathPrefix,
+              limit: rule.limit,
+              windowSeconds: rule.windowSeconds,
+              status: rule.status as 'ACTIVE' | 'INACTIVE',
+            });
+          }
+        } catch {
+          // Rules table may be unavailable; continue with draft-only rules.
+        }
+      }
+    }
+
+    if (!policyDraft) {
+      throw new BadRequestException(
+        'Provide policy draft fields and/or policyId for simulation',
+      );
+    }
+
+    this.assertWindowOrdering(
+      policyDraft.shortWindowSeconds,
+      policyDraft.longWindowSeconds,
+    );
+    this.assertAdvancedPairing({
+      burstLimit: policyDraft.burstLimit ?? undefined,
+      burstWindowSeconds: policyDraft.burstWindowSeconds ?? undefined,
+      quotaLimit: policyDraft.quotaLimit ?? undefined,
+      quotaPeriodSeconds: policyDraft.quotaPeriodSeconds ?? undefined,
+      extraWindows: policyDraft.extraWindows ?? undefined,
+    });
+
+    if (dto.rules?.length) {
+      for (const rule of dto.rules) {
+        if (rule.scope === 'ENDPOINT' && !rule.matchPathPrefix) {
+          // Allowed (project-wide endpoint scope) — mirror rules service optional path.
+        }
+        rules.push({
+          id: rule.id,
+          name: rule.name,
+          priority: rule.priority,
+          scope: rule.scope,
+          matchMethod: rule.matchMethod,
+          matchPathPrefix: rule.matchPathPrefix,
+          limit: rule.limit,
+          windowSeconds: rule.windowSeconds,
+          status: rule.status,
+        });
+      }
+    }
+
+    return simulatePolicyEvaluation(policyDraft, rules, {
+      method: dto.sample.method,
+      path: dto.sample.path,
+      clientIp: dto.sample.clientIp,
+      apiKeyId: dto.sample.apiKeyId,
+      userId: dto.sample.userId,
     });
   }
 

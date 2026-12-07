@@ -50,8 +50,8 @@ Project rules (`RateLimitRule`) add more windows:
 | `CLIENT_IP` | Express `req.ip` (enable `TRUST_PROXY=true` only behind a trusted reverse proxy) |
 | `ENDPOINT` | Method + path prefix |
 
-**Matching:** optional `matchMethod` and `matchPathPrefix`.  
-**Precedence:** rules are ordered by `priority` (ascending) for evaluation order; **all matching rules are still AND-enforced** with policy windows (no bypass by alternate paths that still match a rule).  
+**Matching:** optional `matchMethod` and `matchPathPrefix`.
+**Precedence:** rules are ordered by `priority` (ascending) for evaluation order; **all matching rules are still AND-enforced** with policy windows (no bypass by alternate paths that still match a rule).
 **Policy binding:** if `policyId` is set, the rule applies only when that policy is the active resolved policy for the key; `policyId=null` applies for any policy in the project.
 
 IP rules are **skipped** when no reliable client IP is available (avoids a shared spoofable bucket).
@@ -62,19 +62,19 @@ IP rules are **skipped** when no reliable client IP is available (avoids a share
 
 `POST/PATCH /v1/organizations/:orgId/projects/:projectId/policies`
 
-Core fields: `shortLimit`, `shortWindowSeconds`, `longLimit`, `longWindowSeconds`.  
+Core fields: `shortLimit`, `shortWindowSeconds`, `longLimit`, `longWindowSeconds`.
 Phase 7 optional: `extraWindows`, `burstLimit`, `burstWindowSeconds`, `quotaLimit`, `quotaPeriodSeconds`.
 
-**Dashboard:** the project **Policies** page edits core short/long fields only.  
-**Advanced fields and granular rules** are configured via the HTTP API. An advanced policies UI is **not** implemented yet.
+**Dashboard:** the project **Advanced Policy Studio** (`/organizations/:orgId/projects/:projectId/policies`) supports core + advanced fields, granular rules, client-side preview, and a Redis-free simulation (`POST .../policies/simulate`).
+**API** remains available for automation; simulation never increments Redis or persists drafts.
 
 ### Rules API
 
 `/v1/organizations/:orgId/projects/:projectId/rate-limit-rules`
 
-- `POST` — OWNER/ADMIN  
-- `GET` — OWNER/ADMIN/MEMBER  
-- `DELETE :ruleId` — OWNER/ADMIN  
+- `POST` — OWNER/ADMIN
+- `GET` — OWNER/ADMIN/MEMBER
+- `DELETE :ruleId` — OWNER/ADMIN
 
 Requires the Phase 7 schema (see [Migration](#migration) below).
 
@@ -100,7 +100,7 @@ On gateway / protected routes:
 
 - Dual-window path uses the original `FIXED_WINDOW_LUA` script (historical key prefixes `rl:s:` / `rl:l:`).
 - Multi-window path uses `MULTI_WINDOW_LUA` (`rl:w:` keys) when burst/extra/quota/rules expand the set.
-- **Production:** Redis outages on API-key limiting → **503 fail-closed**.  
+- **Production:** Redis outages on API-key limiting → **503 fail-closed**.
 - **Development/test:** fail-open with a warning (same spirit as auth rate limiting).
 
 ## Security

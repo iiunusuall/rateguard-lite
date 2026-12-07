@@ -219,6 +219,84 @@ export type EffectiveLimitSource =
   | 'project_default'
   | 'legacy';
 
+/** Policy Studio dry-run request (no Redis / no persistence). */
+export type PolicySimulateRequest = {
+  policyId?: string;
+  policy?: {
+    name: string;
+    description?: string | null;
+    status?: PolicyStatus;
+    shortLimit: number;
+    shortWindowSeconds: number;
+    longLimit: number;
+    longWindowSeconds: number;
+    extraWindows?: RateLimitExtraWindow[] | null;
+    burstLimit?: number | null;
+    burstWindowSeconds?: number | null;
+    quotaLimit?: number | null;
+    quotaPeriodSeconds?: number | null;
+  };
+  rules?: Array<{
+    id?: string;
+    name: string;
+    priority?: number;
+    scope: RateLimitRuleScope;
+    matchMethod?: string | null;
+    matchPathPrefix?: string | null;
+    limit: number;
+    windowSeconds: number;
+    status?: PolicyStatus;
+  }>;
+  sample: {
+    method?: string | null;
+    path?: string | null;
+    clientIp?: string | null;
+    apiKeyId?: string | null;
+    userId?: string | null;
+  };
+};
+
+export type PolicySimulateResult = {
+  simulation: true;
+  redisTouched: false;
+  persisted: false;
+  policyEnabled: boolean;
+  summary: {
+    name: string;
+    description: string | null;
+    who: string[];
+    short: { limit: number; windowSeconds: number };
+    long: { limit: number; windowSeconds: number };
+    extras: Array<{ name?: string; limit: number; windowSeconds: number }>;
+    burst: { limit: number; windowSeconds: number } | null;
+    quota: { limit: number; windowSeconds: number } | null;
+    matchedRuleCount: number;
+    skippedRuleCount: number;
+  };
+  windows: Array<{
+    id: string;
+    limit: number;
+    windowSeconds: number;
+    subjectKey: string;
+    source: 'short' | 'long' | 'extra' | 'burst' | 'quota' | 'rule';
+    ruleName?: string;
+    ruleScope?: string;
+  }>;
+  matchedRules: Array<{
+    id: string;
+    name: string;
+    scope: string;
+    limit: number;
+    windowSeconds: number;
+  }>;
+  skippedRules: Array<{
+    id: string;
+    name: string;
+    scope: string;
+    reason: string;
+  }>;
+};
+
 export type ApiKeyPublic = {
   id: string;
   userId: string;

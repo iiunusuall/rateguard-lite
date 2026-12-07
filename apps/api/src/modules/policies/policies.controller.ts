@@ -20,6 +20,7 @@ import {
 import { PoliciesService } from './policies.service';
 import { CreatePolicyDto } from './dto/create-policy.dto';
 import { UpdatePolicyDto } from './dto/update-policy.dto';
+import { SimulatePolicyDto } from './dto/simulate-policy.dto';
 
 @ApiTags('policies')
 @Controller('v1/organizations/:orgId/projects/:projectId/policies')
@@ -36,6 +37,20 @@ export class PoliciesController {
     @Body() dto: CreatePolicyDto,
   ) {
     return this.policiesService.create(orgId, projectId, user.userId, dto);
+  }
+
+  /**
+   * Dry-run evaluation for Policy Studio. Never touches Redis counters or
+   * persists policy/rule changes.
+   */
+  @Post('simulate')
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
+  simulate(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: SimulatePolicyDto,
+  ) {
+    return this.policiesService.simulate(orgId, projectId, dto);
   }
 
   @Get()
