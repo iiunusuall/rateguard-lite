@@ -362,7 +362,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <aside
           className={cn(
             'hidden shrink-0 flex-col border-e border-border bg-sidebar transition-[width] duration-[var(--motion-base)] md:flex',
-            collapsed ? 'w-[4.25rem] px-2 py-4' : 'w-60 px-3 py-5',
+            collapsed ? 'w-[4.25rem] px-2 py-4' : 'w-64 px-3 py-5',
           )}
         >
           <div

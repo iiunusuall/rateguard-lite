@@ -18,7 +18,7 @@ import {
 } from '@/features/analytics/export';
 import { formatBucketLabel } from '@/features/analytics/labels';
 import { MetricCard } from '@/components/ui/metric-card';
-import { SimpleBarChart } from '@/components/ui/simple-chart';
+import { TrafficTimeseriesChart } from '@/components/ui/traffic-chart';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -89,8 +89,10 @@ function TrafficOverviewContent() {
     () =>
       (timeseriesQuery.data?.points ?? []).map((point) => ({
         label: formatBucketLabel(point.timestamp, locale),
-        value: point.total,
-        secondary: point.failed,
+        total: point.total,
+        successful: point.successful,
+        failed: point.failed,
+        rateLimited: point.rateLimited,
       })),
     [timeseriesQuery.data?.points, locale],
   );
@@ -135,16 +137,21 @@ function TrafficOverviewContent() {
         </div>
       ) : null}
 
-      <Card>
+      <Card className="min-w-0">
         <CardHeader className="p-4 pb-2">
           <CardTitle className="text-sm">{t('monitoring.volumeTitle')}</CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-0">
-          <SimpleBarChart
+          <TrafficTimeseriesChart
             points={volumePoints}
             emptyLabel={t('monitoring.chartEmpty')}
-            primaryLabel={t('monitoring.volumePrimary')}
-            secondaryLabel={t('monitoring.volumeSecondary')}
+            labels={{
+              total: t('monitoring.volumePrimary'),
+              successful: t('monitoring.successful'),
+              failed: t('monitoring.failed'),
+              rateLimited: t('monitoring.rateLimited'),
+            }}
+            height={220}
           />
         </CardContent>
       </Card>

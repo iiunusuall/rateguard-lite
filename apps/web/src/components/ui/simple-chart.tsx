@@ -43,10 +43,10 @@ export function SimpleBarChart({
     );
   }
 
-  const width = 720;
+  const width = 640;
   const padTop = 16;
   const padBottom = 28;
-  const padX = 8;
+  const padX = 10;
   const chartHeight = height - padTop - padBottom;
   const gap = 6;
   const barWidth = Math.max(
@@ -58,10 +58,10 @@ export function SimpleBarChart({
 
   return (
     <div className="relative w-full">
-      <div className="w-full overflow-x-auto">
+      <div className="w-full min-w-0">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="min-w-full"
+          className="h-auto w-full"
           role="img"
           aria-label={primaryLabel ?? 'chart'}
           onMouseLeave={() => setHoverIndex(null)}

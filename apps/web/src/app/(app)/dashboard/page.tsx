@@ -36,6 +36,7 @@ import { fetchHealth } from '@/features/health/api';
 import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { SimpleBarChart } from '@/components/ui/simple-chart';
+import { TrafficTimeseriesChart } from '@/components/ui/traffic-chart';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
@@ -235,8 +236,10 @@ export default function DashboardPage() {
     () =>
       (timeseriesQuery.data?.points ?? []).map((point) => ({
         label: formatBucketLabel(point.timestamp, locale),
-        value: point.total,
-        secondary: point.failed,
+        total: point.total,
+        successful: point.successful,
+        failed: point.failed,
+        rateLimited: point.rateLimited,
       })),
     [timeseriesQuery.data?.points, locale],
   );
@@ -628,39 +631,45 @@ export default function DashboardPage() {
             />
           </div>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-3 p-4 pb-2">
-              <CardTitle className="text-sm font-semibold tracking-tight">
-                {t('dashboard.trafficTitle')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-0">
-              <SimpleBarChart
-                points={trafficPoints}
-                emptyLabel={t('dashboard.chartEmpty')}
-                primaryLabel={t('dashboard.trafficPrimary')}
-                secondaryLabel={t('dashboard.trafficSecondary')}
-                height={260}
-              />
-            </CardContent>
-          </Card>
+          <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)]">
+            <Card className="min-w-0">
+              <CardHeader className="flex flex-row items-center justify-between gap-3 p-4 pb-2">
+                <CardTitle className="text-sm font-semibold tracking-tight">
+                  {t('dashboard.trafficTitle')}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 pt-0">
+                <TrafficTimeseriesChart
+                  points={trafficPoints}
+                  emptyLabel={t('dashboard.chartEmpty')}
+                  labels={{
+                    total: t('dashboard.trafficPrimary'),
+                    successful: t('dashboard.successful'),
+                    failed: t('dashboard.failed'),
+                    rateLimited: t('dashboard.rateLimited'),
+                  }}
+                  height={210}
+                />
+              </CardContent>
+            </Card>
 
-          <Card>
-            <CardHeader className="p-4 pb-2">
-              <CardTitle className="text-sm font-semibold tracking-tight">
-                {t('dashboard.errorTitle')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-0">
-              <SimpleBarChart
-                points={errorPoints}
-                emptyLabel={t('dashboard.chartEmpty')}
-                primaryLabel={t('dashboard.errorPrimary')}
-                secondaryLabel={t('dashboard.errorSecondary')}
-                height={220}
-              />
-            </CardContent>
-          </Card>
+            <Card className="min-w-0">
+              <CardHeader className="p-4 pb-2">
+                <CardTitle className="text-sm font-semibold tracking-tight">
+                  {t('dashboard.errorTitle')}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 pt-0">
+                <SimpleBarChart
+                  points={errorPoints}
+                  emptyLabel={t('dashboard.chartEmpty')}
+                  primaryLabel={t('dashboard.errorPrimary')}
+                  secondaryLabel={t('dashboard.errorSecondary')}
+                  height={210}
+                />
+              </CardContent>
+            </Card>
+          </div>
 
           <Card>
             <CardHeader className="p-4 pb-2">

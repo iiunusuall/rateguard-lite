@@ -1,28 +1,23 @@
 ﻿# RateGuard Lite
 
+**Self-hosted API gateway control plane** for teams that need API keys, advanced rate limiting, upstream proxying, and operational analytics — without a hosted SaaS bill.
+
+![RateGuard Lite Dashboard](docs/screenshots/dashboard.png)
+
+<p align="center">
+  <em>Command-center dashboard — KPI cards, multi-series traffic analytics, platform health, and recent gateway activity.</em>
+</p>
+
 [![CI](https://github.com/iiunusuall/rateguard-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/iiunusuall/rateguard-lite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Self-hosted API gateway control plane** — authenticate API keys, enforce rate limits, proxy upstream traffic, and operate the whole stack from a local dashboard.
+> Designed for **self-hosted** deployments. This repository does not claim a public hosted RateGuard Lite cloud product.
 
-RateGuard Lite sits in front of your APIs: clients send requests with an API key, the gateway validates the key, applies Redis-backed rate-limit policy, and forwards traffic to your upstream services. Operators manage organizations, projects, keys, policies, upstreams, webhooks, and analytics from a Graphite × Electric Violet dashboard with English (LTR) and Persian (RTL).
+## Product overview
 
-![RateGuard Lite dashboard](docs/screenshots/dashboard.png)
+RateGuard Lite sits in front of your APIs. Clients send requests with an API key; the gateway validates the key, enforces Redis-backed rate-limit policy, and proxies traffic to your upstream services. Operators manage organizations, projects, keys, policies, upstreams, webhooks, and analytics from a Graphite × Electric Violet dashboard with Light / Dark / System themes and English (LTR) + Persian (RTL).
 
-> This repository is designed for **self-hosted** deployments. There is no public hosted RateGuard Lite cloud product claimed by this project.
-
-## Why it exists
-
-Teams often need:
-
-- Per-key and per-project rate limits (including multi-window and quota controls)
-- A safe place to mint and revoke API keys
-- Visibility into gateway traffic (successes, auth failures, rate limits, upstream errors)
-- Multi-user organizations without building auth/RBAC from scratch
-
-RateGuard Lite packages those pieces into one monorepo you run on your own infrastructure.
-
-## How a request flows
+### How a request flows
 
 ```text
 Client
@@ -40,36 +35,78 @@ Your upstream API
 Response (+ rate-limit headers + best-effort analytics event)
 ```
 
-## Main features
+## Feature showcase
 
-- **Organizations & RBAC** — OWNER / ADMIN / MEMBER roles
-- **Projects** — tenant-scoped containers for keys, policies, upstreams, webhooks
-- **API keys** — hashed at rest; raw key shown once at creation
-- **Rate-limit policies** — atomic Redis Lua fixed windows, with an in-dashboard Policy Studio for advanced windows, burst, quotas, and granular rules
-- **Advanced rate limiting** — multi-window limits, burst protection, long-term quotas, granular rules (API key / user / client IP / endpoint), IETF-style response headers
-- **API gateway** — SSRF-aware upstream proxy with DNS IP pinning
-- **Command-center dashboard** — KPI cards, traffic/error charts, platform health, and recent activity
-- **Monitoring & analytics** — traffic, performance, endpoints, errors, API keys, and upstreams views from recorded gateway events
-- **Analytics export** — CSV and JSON downloads (sanitized, bounded)
-- **Webhooks** — one HTTPS endpoint per project for rate-limit / upstream / gateway errors (HMAC-signed)
-- **Invitations & membership** — secure invite links, role changes, audit log
-- **Invitation sharing** — Gmail compose, mailto, Web Share, copy-link; optional SMTP
-- **Themes & i18n** — Light / Dark / System themes; English (LTR) and Persian (RTL)
-- **CI** — GitHub Actions build/test with Postgres 16 + Redis 7
+### Monitoring & analytics
 
-### Dashboard coverage note
+![Traffic analytics](docs/screenshots/analytics.png)
 
-Project **Policies** (Policy Studio) covers core and advanced policy fields available in the API. Some analytics pages still rely on existing aggregation endpoints (for example endpoint rankings are derived from status codes and recent activity, not a fabricated top-endpoints API). See [docs/rate-limits.md](docs/rate-limits.md) and [docs/monitoring.md](docs/monitoring.md).
+<p align="center"><em>Traffic Overview — request volume, success/failure mix, exports, and recent gateway activity.</em></p>
+
+### Advanced Policy Studio
+
+![Policy Studio](docs/screenshots/policy-studio.png)
+
+<p align="center"><em>Policy Studio — short/long windows, burst protection, quotas, extra windows, granular rules, and simulation.</em></p>
+
+### API key management
+
+![API keys](docs/screenshots/api-keys.png)
+
+<p align="center"><em>Project API keys — create, revoke, and rotate keys. Raw secrets are shown once and hashed at rest.</em></p>
+
+### Upstream management
+
+![Upstreams](docs/screenshots/upstreams.png)
+
+<p align="center"><em>Upstream destinations — slug-scoped HTTPS targets for the RateGuard gateway proxy.</em></p>
+
+## Complete feature list
+
+- **API gateway & upstream proxying** — SSRF-aware proxy with DNS IP pinning and sanitized headers
+- **API key lifecycle** — create, revoke, rotate; hashed at rest; raw key shown once
+- **Advanced rate limiting** — multi-window limits, burst protection, long-term quotas
+- **Granular rate-limit rules** — API key / user / client IP / endpoint targeting with IETF-style response headers
+- **Policy Studio & simulation** — design and simulate policies in the dashboard
+- **Command-center dashboard** — KPIs, multi-series traffic chart, error trend, recent activity
+- **Traffic & performance analytics** — volume, latency, utilization views from recorded events
+- **Endpoint & error analytics** — status-code distribution and category breakdowns
+- **API key & upstream analytics** — top keys and upstreams by recorded volume
+- **Organizations, projects & RBAC** — OWNER / ADMIN / MEMBER roles
+- **Webhooks** — HTTPS endpoints with HMAC signing and retries for rate-limit / upstream / gateway errors
+- **Audit logs** — organization membership and invitation audit trail
+- **Platform health** — PostgreSQL and Redis health indicators
+- **Localization** — English and Persian
+- **RTL / LTR layouts** — direction-aware shell and forms
+- **Themes** — Light, Dark, and System with persistence
+- **Analytics export** — sanitized CSV/JSON downloads (bounded)
+- **Invitations** — secure invite links plus Gmail/mailto/Web Share/copy-link sharing; optional SMTP
+- **CI** — GitHub Actions with Postgres 16 + Redis 7
+
+### Known limitations
+
+- Endpoint analytics uses status-code totals and recent activity paths — there is **no** dedicated top-endpoints aggregation API and **no** fabricated P50/P95/P99 series.
+- Billing and hosted SaaS are out of scope.
+
+See [docs/rate-limits.md](docs/rate-limits.md) and [docs/monitoring.md](docs/monitoring.md).
+
+## Technology stack
+
+| Layer | Choice |
+|------|--------|
+| API | NestJS 12, Prisma 7, Redis Lua rate limiting |
+| Web | Next.js 15 App Router, Tailwind CSS v4 |
+| Shared | TypeScript DTOs (`packages/shared`) |
+| Data | PostgreSQL 16, Redis 7 |
+| Runtime | Node.js ≥ 26.13, npm workspaces |
 
 ## Architecture
 
 | Path | Role |
 |------|------|
-| `apps/api` | NestJS 12 API, Prisma 7, Redis rate limiting, gateway |
-| `apps/web` | Next.js 15 App Router dashboard (Tailwind v4, light/dark themes) |
+| `apps/api` | NestJS API, Prisma, Redis rate limiting, gateway |
+| `apps/web` | Operator dashboard (themes, i18n, analytics) |
 | `packages/shared` | Shared TypeScript DTOs |
-
-**Stack:** Node.js ≥ 26.13, PostgreSQL 16, Redis 7, npm workspaces.
 
 ## Requirements
 
