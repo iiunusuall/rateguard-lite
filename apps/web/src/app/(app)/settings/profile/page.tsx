@@ -1,11 +1,17 @@
 'use client';
 
+import Link from 'next/link';
 import { FormEvent, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchProfile, updateProfile } from '@/features/auth/api';
+import { useRouter } from 'next/navigation';
+import { LogOut } from 'lucide-react';
+import { fetchProfile, logout, updateProfile } from '@/features/auth/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PageHeader } from '@/components/ui/page-header';
+import { LanguageSwitcher } from '@/components/layout/language-switcher';
+import { ThemeSwitcher } from '@/components/layout/theme-switcher';
 import {
   Card,
   CardContent,
@@ -18,6 +24,7 @@ import { useI18n } from '@/i18n/provider';
 
 export default function ProfilePage() {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const { t } = useI18n();
   const [name, setName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
@@ -48,29 +55,37 @@ export default function ProfilePage() {
     },
   });
 
+  const logoutMutation = useMutation({
+    mutationFn: logout,
+    onSuccess: async () => {
+      await queryClient.clear();
+      router.replace('/login');
+    },
+  });
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     mutation.mutate({ name });
   }
 
   return (
-    <div className="rg-page">
-      <div>
-        <h1 className="rg-page-title">{t('profile.title')}</h1>
-        <p className="rg-page-subtitle">{t('profile.subtitle')}</p>
-      </div>
+    <div className="rg-page max-w-3xl">
+      <PageHeader
+        title={t('profile.title')}
+        description={t('profile.subtitle')}
+      />
 
       <Card>
-        <CardHeader>
-          <CardTitle>{t('profile.accountTitle')}</CardTitle>
+        <CardHeader className="p-4 pb-2">
+          <CardTitle className="text-base">{t('profile.accountTitle')}</CardTitle>
           <CardDescription>{t('profile.accountDescription')}</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-4 pt-2">
           {profileQuery.isLoading ? (
-            <p className="text-slate-500">{t('profile.loading')}</p>
+            <p className="text-sm text-muted">{t('profile.loading')}</p>
           ) : null}
           {profileQuery.data ? (
-            <form className="max-w-md space-y-4" onSubmit={onSubmit}>
+            <form className="space-y-4" onSubmit={onSubmit}>
               <div className="space-y-2">
                 <Label>{t('profile.email')}</Label>
                 <Input
@@ -87,13 +102,68 @@ export default function ProfilePage() {
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
-              {error ? <p className="text-sm text-red-700">{error}</p> : null}
-              {message ? <p className="text-sm text-teal-900">{message}</p> : null}
+              {error ? <p className="text-sm text-danger">{error}</p> : null}
+              {message ? <p className="text-sm text-primary">{message}</p> : null}
               <Button type="submit" disabled={mutation.isPending}>
                 {mutation.isPending ? t('profile.saving') : t('profile.save')}
               </Button>
             </form>
           ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="p-4 pb-2">
+          <CardTitle className="text-base">{t('profile.languageTitle')}</CardTitle>
+          <CardDescription>{t('profile.languageDescription')}</CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 pt-2">
+          <LanguageSwitcher fullWidth />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="p-4 pb-2">
+          <CardTitle className="text-base">{t('theme.title')}</CardTitle>
+          <CardDescription>{t('theme.description')}</CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 pt-2">
+          <ThemeSwitcher fullWidth />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="p-4 pb-2">
+          <CardTitle className="text-base">{t('profile.securityTitle')}</CardTitle>
+          <CardDescription>{t('profile.securityDescription')}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 p-4 pt-2">
+          <p className="text-sm text-muted">{t('profile.passwordResetHint')}</p>
+          <Link href="/forgot-password">
+            <Button size="sm" variant="secondary">
+              {t('profile.requestPasswordReset')}
+            </Button>
+          </Link>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="p-4 pb-2">
+          <CardTitle className="text-base">{t('profile.sessionTitle')}</CardTitle>
+          <CardDescription>{t('profile.sessionDescription')}</CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 pt-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => logoutMutation.mutate()}
+            disabled={logoutMutation.isPending}
+          >
+            <LogOut className="h-4 w-4" aria-hidden />
+            {logoutMutation.isPending
+              ? t('nav.signingOut')
+              : t('nav.signOut')}
+          </Button>
         </CardContent>
       </Card>
     </div>

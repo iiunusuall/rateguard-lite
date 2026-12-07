@@ -99,16 +99,16 @@ export default function ProjectUpstreamsPage() {
   }
 
   if (projectQuery.isLoading) {
-    return <p className="text-slate-500">{t('project.loading')}</p>;
+    return <p className="text-muted">{t('project.loading')}</p>;
   }
   if (projectQuery.isError || !projectQuery.data) {
-    return <p className="text-red-700">{t('project.unavailable')}</p>;
+    return <p className="text-danger">{t('project.unavailable')}</p>;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted">
           <Link
             href={`/organizations/${orgId}/projects/${projectId}`}
             className="hover:underline"
@@ -120,15 +120,15 @@ export default function ProjectUpstreamsPage() {
             {t('upstreams.organization')}
           </Link>
         </p>
-        <h1 className="mt-1 text-3xl font-semibold text-slate-900">
+        <h1 className="mt-1 text-3xl font-semibold text-foreground">
           {t('upstreams.title')}
         </h1>
-        <p className="text-slate-600">
+        <p className="text-muted">
           {t('upstreams.subtitle', { name: projectQuery.data.name })}
         </p>
       </div>
 
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
 
       <Card>
         <CardHeader>
@@ -190,32 +190,32 @@ export default function ProjectUpstreamsPage() {
       </Card>
 
       {upstreamsQuery.isLoading ? (
-        <p className="text-slate-500">{t('upstreams.loading')}</p>
+        <p className="text-muted">{t('upstreams.loading')}</p>
       ) : null}
       {upstreamsQuery.isError ? (
-        <p className="text-red-700">{t('upstreams.loadFailed')}</p>
+        <p className="text-danger">{t('upstreams.loadFailed')}</p>
       ) : null}
       {(upstreamsQuery.data?.length ?? 0) === 0 && !upstreamsQuery.isLoading ? (
-        <p className="text-sm text-slate-500">{t('upstreams.empty')}</p>
+        <p className="text-sm text-muted">{t('upstreams.empty')}</p>
       ) : null}
 
       <div className="space-y-3">
         {upstreamsQuery.data?.map((upstream) => (
           <div
             key={upstream.id}
-            className="rounded-lg border border-slate-200 bg-white/80 p-4"
+            className="rounded-lg border border-border bg-surface/80 p-4"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="font-medium text-slate-900">{upstream.name}</p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="font-medium text-foreground">{upstream.name}</p>
+                <p className="mt-1 text-xs text-muted">
                   {upstream.status} · {formatNumber(upstream.connectTimeoutMs)}
                   ms
                 </p>
-                <p className="mt-1 font-mono text-xs text-slate-600 ltr-isolate">
+                <p className="mt-1 font-mono text-xs text-muted ltr-isolate">
                   {upstream.baseUrl}
                 </p>
-                <p className="mt-1 font-mono text-xs text-teal-900 ltr-isolate">
+                <p className="mt-1 font-mono text-xs text-primary ltr-isolate">
                   {t('upstreams.gatewayHint')}: /v1/gateway/{upstream.slug}/…
                 </p>
               </div>
@@ -292,7 +292,7 @@ export default function ProjectUpstreamsPage() {
 
             {editingId === upstream.id ? (
               <form
-                className="mt-4 grid gap-3 border-t border-slate-200 pt-4 md:grid-cols-4"
+                className="mt-4 grid gap-3 border-t border-border pt-4 md:grid-cols-4"
                 onSubmit={(e) => {
                   e.preventDefault();
                   updateMutation.mutate();

@@ -96,26 +96,26 @@ export default function OrganizationsPage() {
               </Button>
             </div>
           </form>
-          {error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}
+          {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
         </CardContent>
       </Card>
 
       {orgsQuery.isLoading ? (
-        <p className="text-slate-500">{t('organizations.loading')}</p>
+        <p className="text-muted">{t('organizations.loading')}</p>
       ) : null}
       {orgsQuery.isError ? (
-        <p className="text-red-700">{t('organizations.loadFailed')}</p>
+        <p className="text-danger">{t('organizations.loadFailed')}</p>
       ) : null}
 
       <div className="space-y-3">
         {orgsQuery.data?.map((org) => (
           <div
             key={org.id}
-            className="flex items-center justify-between rounded-lg border border-slate-200 bg-white/80 px-4 py-3"
+            className="flex items-center justify-between rounded-lg border border-border bg-surface/80 px-4 py-3"
           >
             <div>
-              <p className="font-medium text-slate-900">{org.name}</p>
-              <p className="text-sm text-slate-500">
+              <p className="font-medium text-foreground">{org.name}</p>
+              <p className="text-sm text-muted">
                 <span className="ltr-isolate">{org.slug}</span>
                 {' · '}
                 {t('common.role')} {org.role}

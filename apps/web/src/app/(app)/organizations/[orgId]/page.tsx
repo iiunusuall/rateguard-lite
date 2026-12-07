@@ -64,11 +64,11 @@ export default function OrganizationDetailPage() {
   }
 
   if (orgQuery.isLoading) {
-    return <p className="text-slate-500">{t('organization.loading')}</p>;
+    return <p className="text-muted">{t('organization.loading')}</p>;
   }
 
   if (orgQuery.isError || !orgQuery.data) {
-    return <p className="text-red-700">{t('organization.unavailable')}</p>;
+    return <p className="text-danger">{t('organization.unavailable')}</p>;
   }
 
   const org = orgQuery.data;
@@ -76,20 +76,20 @@ export default function OrganizationDetailPage() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted">
           <Link href="/organizations" className="hover:underline">
             {t('nav.organizations')}
           </Link>
         </p>
-        <h1 className="mt-1 text-3xl font-semibold text-slate-900">{org.name}</h1>
-        <p className="text-slate-600">
+        <h1 className="mt-1 text-3xl font-semibold text-foreground">{org.name}</h1>
+        <p className="text-muted">
           <span className="ltr-isolate">{org.slug}</span>
           {' · '}
           {t('organization.yourRole')} {org.role}
         </p>
       </div>
 
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
 
       <Card>
         <CardHeader>
@@ -115,10 +115,10 @@ export default function OrganizationDetailPage() {
           </form>
 
           {projectsQuery.isLoading ? (
-            <p className="text-slate-500">{t('organization.loadingProjects')}</p>
+            <p className="text-muted">{t('organization.loadingProjects')}</p>
           ) : null}
           {(projectsQuery.data?.length ?? 0) === 0 && !projectsQuery.isLoading ? (
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-muted">
               {t('organization.noProjects')}
             </p>
           ) : null}
@@ -126,11 +126,11 @@ export default function OrganizationDetailPage() {
             {projectsQuery.data?.map((project) => (
               <div
                 key={project.id}
-                className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2"
+                className="flex items-center justify-between rounded-md border border-border bg-surface-muted/80 px-3 py-2"
               >
                 <div>
-                  <p className="font-medium text-slate-900">{project.name}</p>
-                  <p className="text-xs text-slate-500 ltr-isolate">
+                  <p className="font-medium text-foreground">{project.name}</p>
+                  <p className="text-xs text-muted ltr-isolate">
                     {project.slug}
                   </p>
                 </div>
@@ -192,13 +192,13 @@ export default function OrganizationDetailPage() {
             {membersQuery.data?.slice(0, 5).map((member) => (
               <div
                 key={member.id}
-                className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 text-sm"
+                className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm"
               >
                 <span>
                   <span className="ltr-isolate">{member.email}</span>
                   {member.name ? ` · ${member.name}` : ''}
                 </span>
-                <span className="text-slate-500">{member.role}</span>
+                <span className="text-muted">{member.role}</span>
               </div>
             ))}
           </div>

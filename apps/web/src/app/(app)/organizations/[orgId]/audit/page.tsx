@@ -54,22 +54,22 @@ export default function OrganizationAuditPage() {
   );
 
   if (orgQuery.isLoading) {
-    return <p className="text-slate-500">{t('organization.loading')}</p>;
+    return <p className="text-muted">{t('organization.loading')}</p>;
   }
   if (orgQuery.isError || !orgQuery.data) {
-    return <p className="text-red-700">{t('organization.unavailable')}</p>;
+    return <p className="text-danger">{t('organization.unavailable')}</p>;
   }
 
   const canView =
     orgQuery.data.role === 'OWNER' || orgQuery.data.role === 'ADMIN';
   if (!canView) {
-    return <p className="text-red-700">{t('organization.unavailable')}</p>;
+    return <p className="text-danger">{t('organization.unavailable')}</p>;
   }
 
   return (
     <div className="rg-page">
       <div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted">
           <Link href={`/organizations/${orgId}`} className="hover:underline">
             {t('audit.backToOrg')}
           </Link>
@@ -81,10 +81,10 @@ export default function OrganizationAuditPage() {
       </div>
 
       <div className="flex flex-wrap gap-3">
-        <label className="text-sm text-slate-600">
+        <label className="text-sm text-muted">
           <span className="mb-1 block">{t('audit.filterAction')}</span>
           <select
-            className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+            className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
             value={action}
             onChange={(e) => {
               setAction(e.target.value);
@@ -99,10 +99,10 @@ export default function OrganizationAuditPage() {
             ))}
           </select>
         </label>
-        <label className="text-sm text-slate-600">
+        <label className="text-sm text-muted">
           <span className="mb-1 block">{t('audit.filterEntity')}</span>
           <select
-            className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+            className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
             value={entityType}
             onChange={(e) => {
               setEntityType(e.target.value);
@@ -125,19 +125,19 @@ export default function OrganizationAuditPage() {
         </CardHeader>
         <CardContent>
           {auditQuery.isLoading ? (
-            <p className="text-slate-500">{t('audit.loading')}</p>
+            <p className="text-muted">{t('audit.loading')}</p>
           ) : null}
           {auditQuery.isError ? (
-            <p className="text-red-700">{t('audit.loadFailed')}</p>
+            <p className="text-danger">{t('audit.loadFailed')}</p>
           ) : null}
           {(auditQuery.data?.items.length ?? 0) === 0 && !auditQuery.isLoading ? (
-            <p className="text-sm text-slate-500">{t('audit.empty')}</p>
+            <p className="text-sm text-muted">{t('audit.empty')}</p>
           ) : null}
 
           {(auditQuery.data?.items.length ?? 0) > 0 ? (
             <div className="overflow-x-auto">
               <table className="min-w-full text-start text-sm">
-                <thead className="border-b border-slate-200 text-slate-500">
+                <thead className="border-b border-border text-muted">
                   <tr>
                     <th className="px-2 py-2 font-medium">{t('audit.time')}</th>
                     <th className="px-2 py-2 font-medium">{t('audit.actor')}</th>
@@ -147,7 +147,7 @@ export default function OrganizationAuditPage() {
                 </thead>
                 <tbody>
                   {auditQuery.data?.items.map((item) => (
-                    <tr key={item.id} className="border-b border-slate-100">
+                    <tr key={item.id} className="border-b border-border/70">
                       <td className="whitespace-nowrap px-2 py-2">
                         {formatDate(item.createdAt)}
                       </td>
@@ -164,7 +164,7 @@ export default function OrganizationAuditPage() {
                       <td className="px-2 py-2">
                         {item.entityType ?? '—'}
                         {item.entityId ? (
-                          <span className="ms-1 font-mono text-xs text-slate-500 ltr-isolate">
+                          <span className="ms-1 font-mono text-xs text-muted ltr-isolate">
                             {item.entityId.slice(0, 8)}…
                           </span>
                         ) : null}
@@ -186,7 +186,7 @@ export default function OrganizationAuditPage() {
               >
                 {t('audit.previous')}
               </Button>
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-muted">
                 {t('audit.page', { page })}
               </p>
               <Button

@@ -289,16 +289,16 @@ export default function ProjectPoliciesPage() {
   }
 
   if (projectQuery.isLoading) {
-    return <p className="text-slate-500">{t('project.loading')}</p>;
+    return <p className="text-muted">{t('project.loading')}</p>;
   }
   if (projectQuery.isError || !projectQuery.data) {
-    return <p className="text-red-700">{t('project.unavailable')}</p>;
+    return <p className="text-danger">{t('project.unavailable')}</p>;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted">
           <Link
             href={`/organizations/${orgId}/projects/${projectId}`}
             className="hover:underline"
@@ -310,16 +310,16 @@ export default function ProjectPoliciesPage() {
             {t('policies.organization')}
           </Link>
         </p>
-        <h1 className="mt-1 text-3xl font-semibold text-slate-900">
+        <h1 className="mt-1 text-3xl font-semibold text-foreground">
           {t('policies.title')}
         </h1>
-        <p className="text-slate-600">
+        <p className="text-muted">
           {t('policies.subtitle', { name: projectQuery.data.name })}
         </p>
       </div>
 
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
-      {notice ? <p className="text-sm text-teal-800">{notice}</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {notice ? <p className="text-sm text-primary">{notice}</p> : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         <Card>
@@ -340,7 +340,7 @@ export default function ProjectPoliciesPage() {
                   onChange={(e) => patchForm('name', e.target.value)}
                 />
                 {formErrors.name ? (
-                  <p className="text-xs text-red-700">{formErrors.name}</p>
+                  <p className="text-xs text-danger">{formErrors.name}</p>
                 ) : null}
               </div>
               <div className="space-y-2 md:col-span-2">
@@ -405,14 +405,14 @@ export default function ProjectPoliciesPage() {
                   }
                 />
                 {formErrors.longWindowSeconds ? (
-                  <p className="text-xs text-red-700">
+                  <p className="text-xs text-danger">
                     {formErrors.longWindowSeconds}
                   </p>
                 ) : null}
               </div>
 
               {!editingId ? (
-                <label className="flex items-center gap-2 md:col-span-2 text-sm text-slate-700">
+                <label className="flex items-center gap-2 md:col-span-2 text-sm text-foreground">
                   <input
                     type="checkbox"
                     checked={form.isDefault}
@@ -422,12 +422,12 @@ export default function ProjectPoliciesPage() {
                 </label>
               ) : null}
 
-              <div className="md:col-span-2 space-y-3 rounded-lg border border-slate-200 p-3">
+              <div className="md:col-span-2 space-y-3 rounded-lg border border-border p-3">
                 <div>
-                  <p className="font-medium text-slate-900">
+                  <p className="font-medium text-foreground">
                     {t('policies.advancedTitle')}
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-muted">
                     {t('policies.advancedHint')}
                   </p>
                 </div>
@@ -607,7 +607,7 @@ export default function ProjectPoliciesPage() {
               <CardTitle>{t('policies.previewTitle')}</CardTitle>
               <CardDescription>{t('policies.previewHint')}</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2 text-sm text-slate-700">
+            <CardContent className="space-y-2 text-sm text-foreground">
               <p>
                 <span className="font-medium">{preview.name || '—'}</span>
               </p>
@@ -702,7 +702,7 @@ export default function ProjectPoliciesPage() {
                   : t('policies.runSimulation')}
               </Button>
               {simulation ? (
-                <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                <div className="space-y-2 rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm">
                   <p className="font-medium text-amber-950">
                     {t('policies.simulationBadge')}
                   </p>
@@ -767,7 +767,7 @@ export default function ProjectPoliciesPage() {
               className="max-w-sm"
             />
             <select
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="rounded-md border border-border-strong bg-surface px-3 py-2 text-sm"
               value={statusFilter}
               onChange={(e) =>
                 setStatusFilter(e.target.value as StatusFilter)
@@ -782,42 +782,42 @@ export default function ProjectPoliciesPage() {
           </div>
 
           {policiesQuery.isLoading ? (
-            <p className="text-slate-500">{t('policies.loading')}</p>
+            <p className="text-muted">{t('policies.loading')}</p>
           ) : null}
           {policiesQuery.isError ? (
-            <p className="text-red-700">{t('policies.loadFailed')}</p>
+            <p className="text-danger">{t('policies.loadFailed')}</p>
           ) : null}
           {(filteredPolicies.length ?? 0) === 0 && !policiesQuery.isLoading ? (
-            <p className="text-sm text-slate-500">{t('policies.empty')}</p>
+            <p className="text-sm text-muted">{t('policies.empty')}</p>
           ) : null}
 
           <div className="space-y-3">
             {filteredPolicies.map((policy) => (
               <div
                 key={policy.id}
-                className="rounded-lg border border-slate-200 bg-white/80 p-4"
+                className="rounded-lg border border-border bg-surface/80 p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <p className="font-medium text-slate-900">
+                    <p className="font-medium text-foreground">
                       {policy.name}
                       {policy.isDefault ? (
-                        <span className="ms-2 text-xs font-normal text-teal-800">
+                        <span className="ms-2 text-xs font-normal text-primary">
                           {t('policies.defaultBadge')}
                         </span>
                       ) : null}
                       {policy.status === 'INACTIVE' ? (
-                        <span className="ms-2 text-xs font-normal text-slate-500">
+                        <span className="ms-2 text-xs font-normal text-muted">
                           {t('policies.inactiveBadge')}
                         </span>
                       ) : null}
                     </p>
                     {policy.description ? (
-                      <p className="mt-1 text-sm text-slate-600">
+                      <p className="mt-1 text-sm text-muted">
                         {policy.description}
                       </p>
                     ) : null}
-                    <p className="mt-1 text-xs text-slate-500 ltr-isolate">
+                    <p className="mt-1 text-xs text-muted ltr-isolate">
                       {policy.status} · {formatNumber(policy.shortLimit)}/
                       {formatNumber(policy.shortWindowSeconds)}s
                       {' · '}
@@ -948,7 +948,7 @@ export default function ProjectPoliciesPage() {
               placeholder={t('policies.ruleName')}
             />
             <select
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="rounded-md border border-border-strong bg-surface px-3 py-2 text-sm"
               value={ruleForm.scope}
               onChange={(e) =>
                 setRuleForm((p) => ({
@@ -1037,24 +1037,24 @@ export default function ProjectPoliciesPage() {
           </form>
 
           {rulesQuery.isLoading ? (
-            <p className="text-slate-500">{t('policies.rulesLoading')}</p>
+            <p className="text-muted">{t('policies.rulesLoading')}</p>
           ) : null}
           {rulesQuery.isError ? (
-            <p className="text-red-700">{t('policies.rulesLoadFailed')}</p>
+            <p className="text-danger">{t('policies.rulesLoadFailed')}</p>
           ) : null}
           {(selectedRules.length ?? 0) === 0 && !rulesQuery.isLoading ? (
-            <p className="text-sm text-slate-500">{t('policies.rulesEmpty')}</p>
+            <p className="text-sm text-muted">{t('policies.rulesEmpty')}</p>
           ) : null}
 
           <div className="space-y-2">
             {selectedRules.map((rule: RateLimitRuleDto) => (
               <div
                 key={rule.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
               >
                 <div>
-                  <p className="font-medium text-slate-900">{rule.name}</p>
-                  <p className="text-xs text-slate-500 ltr-isolate">
+                  <p className="font-medium text-foreground">{rule.name}</p>
+                  <p className="text-xs text-muted ltr-isolate">
                     {scopeLabel(rule.scope)} · pri {rule.priority} ·{' '}
                     {formatNumber(rule.limit)}/{formatNumber(rule.windowSeconds)}
                     s

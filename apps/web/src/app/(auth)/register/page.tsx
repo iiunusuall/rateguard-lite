@@ -98,16 +98,16 @@ function RegisterForm() {
               onChange={(e) => setPassword(e.target.value)}
               className="ltr-isolate"
             />
-            <p className="text-xs text-slate-500">{t('auth.passwordHint')}</p>
+            <p className="text-xs text-muted">{t('auth.passwordHint')}</p>
           </div>
-          {error ? <p className="text-sm text-red-700">{error}</p> : null}
+          {error ? <p className="text-sm text-danger">{error}</p> : null}
           <Button type="submit" className="w-full" disabled={mutation.isPending}>
             {mutation.isPending ? t('auth.creating') : t('auth.createAccount')}
           </Button>
         </form>
-        <p className="mt-4 text-sm text-slate-500">
+        <p className="mt-4 text-sm text-muted">
           {t('auth.alreadyRegistered')}{' '}
-          <Link href={loginHref} className="text-teal-800 hover:underline">
+          <Link href={loginHref} className="text-primary hover:underline">
             {t('auth.signIn')}
           </Link>
         </p>
@@ -118,7 +118,7 @@ function RegisterForm() {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<p className="text-slate-500">…</p>}>
+    <Suspense fallback={<p className="text-muted">…</p>}>
       <RegisterForm />
     </Suspense>
   );

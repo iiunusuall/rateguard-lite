@@ -88,11 +88,11 @@ export default function ProjectApiKeysPage() {
   }
 
   if (projectQuery.isLoading) {
-    return <p className="text-slate-500">{t('project.loading')}</p>;
+    return <p className="text-muted">{t('project.loading')}</p>;
   }
 
   if (projectQuery.isError || !projectQuery.data) {
-    return <p className="text-red-700">{t('project.unavailable')}</p>;
+    return <p className="text-danger">{t('project.unavailable')}</p>;
   }
 
   const project = projectQuery.data;
@@ -100,15 +100,15 @@ export default function ProjectApiKeysPage() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted">
           <Link href={`/organizations/${orgId}`} className="hover:underline">
             {t('project.organization')}
           </Link>
         </p>
-        <h1 className="mt-1 text-3xl font-semibold text-slate-900">
+        <h1 className="mt-1 text-3xl font-semibold text-foreground">
           {project.name}
         </h1>
-        <p className="text-slate-600">{t('project.apiKeysSubtitle')}</p>
+        <p className="text-muted">{t('project.apiKeysSubtitle')}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Link href={`/organizations/${orgId}/projects/${projectId}/monitoring`}>
             <Button size="sm" variant="secondary">
@@ -134,7 +134,7 @@ export default function ProjectApiKeysPage() {
       </div>
 
       {rawKeyNotice ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        <div className="rounded-lg border border-warning/40 bg-warning-soft p-4 text-sm text-amber-950">
           <p className="font-medium">{t('project.rawKeyNotice')}</p>
           <p className="mt-2 break-all font-mono text-xs ltr-isolate">
             {rawKeyNotice}
@@ -185,33 +185,33 @@ export default function ProjectApiKeysPage() {
               </Button>
             </div>
           </form>
-          {error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}
+          {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
         </CardContent>
       </Card>
 
       {keysQuery.isLoading ? (
-        <p className="text-slate-500">{t('project.loadingKeys')}</p>
+        <p className="text-muted">{t('project.loadingKeys')}</p>
       ) : null}
       {keysQuery.isError ? (
-        <p className="text-red-700">{t('project.loadKeysFailed')}</p>
+        <p className="text-danger">{t('project.loadKeysFailed')}</p>
       ) : null}
       {(keysQuery.data?.length ?? 0) === 0 && !keysQuery.isLoading ? (
-        <p className="text-sm text-slate-500">{t('project.noKeys')}</p>
+        <p className="text-sm text-muted">{t('project.noKeys')}</p>
       ) : null}
 
       <div className="space-y-3">
         {keysQuery.data?.map((key) => (
           <div
             key={key.id}
-            className="rounded-lg border border-slate-200 bg-white/80 p-4"
+            className="rounded-lg border border-border bg-surface/80 p-4"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="font-medium text-slate-900">{key.name}</p>
-                <p className="font-mono text-xs text-slate-500 ltr-isolate">
+                <p className="font-medium text-foreground">{key.name}</p>
+                <p className="font-mono text-xs text-muted ltr-isolate">
                   {key.keyPrefix}…
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-muted">
                   {key.status} · {formatNumber(key.requestsPerMinute)}
                   {t('project.perMin')}
                 </p>

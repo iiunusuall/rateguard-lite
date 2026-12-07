@@ -67,11 +67,11 @@ function AcceptInvitationInner() {
   });
 
   if (!token) {
-    return <p className="text-red-700">{t('inviteAccept.invalid')}</p>;
+    return <p className="text-danger">{t('inviteAccept.invalid')}</p>;
   }
 
   if (sessionQuery.isLoading) {
-    return <p className="text-slate-500">{t('common.loadingSession')}</p>;
+    return <p className="text-muted">{t('common.loadingSession')}</p>;
   }
 
   if (!sessionQuery.data) {
@@ -112,13 +112,13 @@ function AcceptInvitationInner() {
         </CardHeader>
         <CardContent className="space-y-4">
           {previewQuery.isLoading ? (
-            <p className="text-slate-500">{t('inviteAccept.loading')}</p>
+            <p className="text-muted">{t('inviteAccept.loading')}</p>
           ) : null}
           {previewQuery.isError ? (
-            <p className="text-red-700">{t('inviteAccept.invalid')}</p>
+            <p className="text-danger">{t('inviteAccept.invalid')}</p>
           ) : null}
           {previewQuery.data ? (
-            <div className="space-y-2 text-sm text-slate-700">
+            <div className="space-y-2 text-sm text-foreground">
               <p>
                 {t('inviteAccept.org')}:{' '}
                 <span className="font-medium">
@@ -143,14 +143,14 @@ function AcceptInvitationInner() {
           ) : null}
 
           {emailMismatch ? (
-            <p className="text-sm text-amber-800">
+            <p className="text-sm text-warning">
               {t('inviteAccept.mismatch', {
                 email: previewQuery.data?.email ?? '',
               })}
             </p>
           ) : null}
 
-          {error ? <p className="text-sm text-red-700">{error}</p> : null}
+          {error ? <p className="text-sm text-danger">{error}</p> : null}
 
           <Button
             disabled={
@@ -173,7 +173,7 @@ function AcceptInvitationInner() {
 
 function AcceptInvitationFallback() {
   const { t } = useI18n();
-  return <p className="text-slate-500">{t('inviteAccept.loading')}</p>;
+  return <p className="text-muted">{t('inviteAccept.loading')}</p>;
 }
 
 export default function AcceptInvitationPage() {

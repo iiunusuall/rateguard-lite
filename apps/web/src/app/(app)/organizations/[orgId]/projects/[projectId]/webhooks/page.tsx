@@ -167,16 +167,16 @@ export default function ProjectWebhooksPage() {
     webhookQuery.error instanceof ApiError && webhookQuery.error.status === 503;
 
   if (projectQuery.isLoading) {
-    return <p className="text-slate-500">{t('project.loading')}</p>;
+    return <p className="text-muted">{t('project.loading')}</p>;
   }
   if (projectQuery.isError || !projectQuery.data) {
-    return <p className="text-red-700">{t('project.unavailable')}</p>;
+    return <p className="text-danger">{t('project.unavailable')}</p>;
   }
 
   return (
     <div className="rg-page">
       <div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted">
           <Link href={`/organizations/${orgId}`} className="hover:underline">
             {t('webhooks.organization')}
           </Link>
@@ -195,14 +195,14 @@ export default function ProjectWebhooksPage() {
       </div>
 
       {message ? (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+        <p className="rounded-lg border border-success/40 bg-success-soft px-3 py-2 text-sm text-success">
           {message}
         </p>
       ) : null}
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
 
       {secretNotice ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        <div className="rounded-lg border border-warning/40 bg-warning-soft p-4 text-sm text-amber-950">
           <p className="font-medium">{t('webhooks.secretCreated')}</p>
           <p className="mt-2 break-all font-mono text-xs ltr-isolate">
             {secretNotice}
@@ -220,7 +220,7 @@ export default function ProjectWebhooksPage() {
 
       {schemaMissing ? (
         <Card>
-          <CardContent className="py-6 text-sm text-amber-800">
+          <CardContent className="py-6 text-sm text-warning">
             {t('webhooks.schemaMissing')}
           </CardContent>
         </Card>
@@ -234,10 +234,10 @@ export default function ProjectWebhooksPage() {
           </CardHeader>
           <CardContent>
             {webhookQuery.isLoading ? (
-              <p className="text-slate-500">{t('webhooks.loading')}</p>
+              <p className="text-muted">{t('webhooks.loading')}</p>
             ) : null}
             {webhookQuery.isError && !schemaMissing ? (
-              <p className="text-red-700">{t('webhooks.loadFailed')}</p>
+              <p className="text-danger">{t('webhooks.loadFailed')}</p>
             ) : null}
 
             <form className="mt-2 grid gap-4" onSubmit={onSave}>
@@ -254,7 +254,7 @@ export default function ProjectWebhooksPage() {
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-sm text-slate-700">
+              <label className="flex items-center gap-2 text-sm text-foreground">
                 <input
                   type="checkbox"
                   checked={enabled}
@@ -264,7 +264,7 @@ export default function ProjectWebhooksPage() {
               </label>
 
               <fieldset className="space-y-2">
-                <legend className="text-sm font-medium text-slate-800">
+                <legend className="text-sm font-medium text-foreground">
                   {t('webhooks.events')}
                 </legend>
                 {(
@@ -276,7 +276,7 @@ export default function ProjectWebhooksPage() {
                 ).map(([value, labelKey]) => (
                   <label
                     key={value}
-                    className="flex items-center gap-2 text-sm text-slate-700"
+                    className="flex items-center gap-2 text-sm text-foreground"
                   >
                     <input
                       type="checkbox"
@@ -289,14 +289,14 @@ export default function ProjectWebhooksPage() {
               </fieldset>
 
               {webhookQuery.data ? (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-muted">
                   {t('webhooks.hint')}:{' '}
                   <span className="font-mono ltr-isolate">
                     …{webhookQuery.data.signingSecretHint}
                   </span>
                 </p>
               ) : (
-                <p className="text-xs text-slate-500">{t('webhooks.empty')}</p>
+                <p className="text-xs text-muted">{t('webhooks.empty')}</p>
               )}
 
               <div className="flex flex-wrap gap-2">
@@ -329,7 +329,7 @@ export default function ProjectWebhooksPage() {
                     </Button>
                     {confirmDelete ? (
                       <>
-                        <span className="text-xs text-slate-600">
+                        <span className="text-xs text-muted">
                           {t('webhooks.confirmDelete')}
                         </span>
                         <Button

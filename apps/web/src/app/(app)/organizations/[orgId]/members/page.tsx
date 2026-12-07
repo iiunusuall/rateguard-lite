@@ -303,16 +303,16 @@ export default function OrganizationMembersPage() {
   }
 
   if (orgQuery.isLoading) {
-    return <p className="text-slate-500">{t('organization.loading')}</p>;
+    return <p className="text-muted">{t('organization.loading')}</p>;
   }
   if (orgQuery.isError || !orgQuery.data) {
-    return <p className="text-red-700">{t('organization.unavailable')}</p>;
+    return <p className="text-danger">{t('organization.unavailable')}</p>;
   }
 
   return (
     <div className="rg-page">
       <div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted">
           <Link href={`/organizations/${orgId}`} className="hover:underline">
             {t('members.backToOrg')}
           </Link>
@@ -327,7 +327,7 @@ export default function OrganizationMembersPage() {
         <p
           className={`rounded-lg border px-3 py-2 text-sm ${
             smtpConfigured
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              ? 'border-success/40 bg-success-soft text-success'
               : 'border-sky-200 bg-sky-50 text-sky-950'
           }`}
         >
@@ -336,11 +336,11 @@ export default function OrganizationMembersPage() {
       ) : null}
 
       {message ? (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+        <p className="rounded-lg border border-success/40 bg-success-soft px-3 py-2 text-sm text-success">
           {message}
         </p>
       ) : null}
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
 
       <div className="flex flex-wrap gap-2">
         {canManage ? (
@@ -376,11 +376,11 @@ export default function OrganizationMembersPage() {
             {createdInvite ? (
               <div className="space-y-3">
                 {createdInvite.replaced ? (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                  <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-amber-950">
                     {t('members.linkReplaced')}
                   </p>
                 ) : null}
-                <p className="break-all rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs ltr-isolate">
+                <p className="break-all rounded-lg border border-border bg-surface-muted p-3 font-mono text-xs ltr-isolate">
                   {createdInvite.inviteUrl}
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -434,7 +434,7 @@ export default function OrganizationMembersPage() {
                   <Label htmlFor="inviteRole">{t('members.role')}</Label>
                   <select
                     id="inviteRole"
-                    className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                    className="flex h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm"
                     value={role}
                     onChange={(e) =>
                       setRole(e.target.value as AssignableMembershipRole)
@@ -450,7 +450,7 @@ export default function OrganizationMembersPage() {
                   <Label htmlFor="inviteLocale">{t('members.emailLanguage')}</Label>
                   <select
                     id="inviteLocale"
-                    className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                    className="flex h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm"
                     value={emailLocale}
                     onChange={(e) => setEmailLocale(e.target.value as Locale)}
                   >
@@ -499,13 +499,13 @@ export default function OrganizationMembersPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           {membersQuery.isLoading ? (
-            <p className="text-slate-500">{t('members.loading')}</p>
+            <p className="text-muted">{t('members.loading')}</p>
           ) : null}
           {membersQuery.isError ? (
-            <p className="text-red-700">{t('members.loadFailed')}</p>
+            <p className="text-danger">{t('members.loadFailed')}</p>
           ) : null}
           {(membersQuery.data?.length ?? 0) === 0 && !membersQuery.isLoading ? (
-            <p className="text-sm text-slate-500">{t('members.empty')}</p>
+            <p className="text-sm text-muted">{t('members.empty')}</p>
           ) : null}
           {membersQuery.data?.map((member) => {
             const isYou = member.userId === currentUserId;
@@ -516,18 +516,18 @@ export default function OrganizationMembersPage() {
             return (
               <div
                 key={member.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3 py-3"
               >
                 <div>
-                  <p className="font-medium text-slate-900">
+                  <p className="font-medium text-foreground">
                     <span className="ltr-isolate">{member.email}</span>
                     {isYou ? (
-                      <span className="ms-2 text-xs text-teal-800">
+                      <span className="ms-2 text-xs text-primary">
                         ({t('members.you')})
                       </span>
                     ) : null}
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-muted">
                     {member.name ? `${member.name} · ` : ''}
                     {roleLabel[member.role] ?? member.role}
                   </p>
@@ -537,7 +537,7 @@ export default function OrganizationMembersPage() {
                     {isOwner && member.role !== 'OWNER' ? (
                       <select
                         aria-label={t('members.changeRole')}
-                        className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                        className="h-8 rounded-lg border border-border-strong bg-surface px-2 text-xs"
                         value={member.role === 'ADMIN' ? 'ADMIN' : 'MEMBER'}
                         onChange={(e) =>
                           roleMutation.mutate({
@@ -552,7 +552,7 @@ export default function OrganizationMembersPage() {
                     ) : null}
                     {confirmRemoveId === member.id ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-slate-600">
+                        <span className="text-xs text-muted">
                           {t('members.confirmRemove', { email: member.email })}
                         </span>
                         <Button
@@ -597,11 +597,11 @@ export default function OrganizationMembersPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             {invitationsQuery.isLoading ? (
-              <p className="text-slate-500">{t('common.loading')}</p>
+              <p className="text-muted">{t('common.loading')}</p>
             ) : null}
             {(invitationsQuery.data?.length ?? 0) === 0 &&
             !invitationsQuery.isLoading ? (
-              <p className="text-sm text-slate-500">{t('members.pendingEmpty')}</p>
+              <p className="text-sm text-muted">{t('members.pendingEmpty')}</p>
             ) : null}
             {invitationsQuery.data?.map((invite) => {
               const canResend = canResendInvitation({
@@ -612,7 +612,7 @@ export default function OrganizationMembersPage() {
               return (
                 <div
                   key={invite.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-3 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3 py-3 text-sm"
                 >
                   <div>
                     <p className="font-medium">
@@ -620,7 +620,7 @@ export default function OrganizationMembersPage() {
                       {' · '}
                       {roleLabel[invite.role] ?? invite.role}
                     </p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-muted">
                       {invite.expired
                         ? t('members.expired')
                         : `${t('members.expires')}: ${formatDate(invite.expiresAt)}`}
@@ -630,7 +630,7 @@ export default function OrganizationMembersPage() {
                     {canResend ? (
                       confirmResendId === invite.id ? (
                         <div className="flex max-w-md flex-wrap items-center gap-2">
-                          <span className="text-xs text-slate-600">
+                          <span className="text-xs text-muted">
                             {t('members.confirmResend')}
                           </span>
                           <Button

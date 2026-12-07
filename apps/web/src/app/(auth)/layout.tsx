@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { RATEGUARD_SERVICE_NAME } from '@rateguard/shared';
 import { LanguageSwitcher } from '@/components/layout/language-switcher';
+import { ThemeSwitcher } from '@/components/layout/theme-switcher';
 import { useI18n } from '@/i18n/provider';
 
 export default function AuthLayout({
@@ -13,20 +14,23 @@ export default function AuthLayout({
   const { t } = useI18n();
 
   return (
-    <div className="min-h-screen bg-[linear-gradient(160deg,#f0f7f5_0%,#f4f6f8_50%,#eef2f6_100%)]">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
-        <div className="mb-8 flex items-start justify-between gap-4">
-          <div>
+    <div className="rg-auth-shell">
+      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-10 sm:px-6 sm:py-12">
+        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
             <Link href="/" className="block">
-              <p className="text-xs font-medium uppercase tracking-[0.2em] text-teal-800/70 ltr-isolate">
+              <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary/70 ltr-isolate">
                 {RATEGUARD_SERVICE_NAME}
               </p>
-              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
                 {t('brand.name')}
               </h1>
             </Link>
           </div>
-          <LanguageSwitcher compact />
+          <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+            <ThemeSwitcher compact />
+            <LanguageSwitcher compact />
+          </div>
         </div>
         {children}
       </div>

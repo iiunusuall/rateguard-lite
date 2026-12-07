@@ -60,15 +60,15 @@ export default function ForgotPasswordPage() {
               className="ltr-isolate"
             />
           </div>
-          {error ? <p className="text-sm text-red-700">{error}</p> : null}
-          {message ? <p className="text-sm text-teal-900">{message}</p> : null}
+          {error ? <p className="text-sm text-danger">{error}</p> : null}
+          {message ? <p className="text-sm text-primary">{message}</p> : null}
           {devToken ? (
-            <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+            <div className="rounded-md border border-warning/40 bg-warning-soft p-3 text-xs text-amber-950">
               <p className="font-medium">{t('auth.devResetToken')}</p>
               <p className="mt-1 break-all font-mono ltr-isolate">{devToken}</p>
               <Link
                 href={`/reset-password?token=${encodeURIComponent(devToken)}`}
-                className="mt-2 inline-block text-teal-800 hover:underline"
+                className="mt-2 inline-block text-primary hover:underline"
               >
                 {t('auth.continueToReset')}
               </Link>
@@ -78,8 +78,8 @@ export default function ForgotPasswordPage() {
             {mutation.isPending ? t('auth.submitting') : t('auth.sendReset')}
           </Button>
         </form>
-        <p className="mt-4 text-sm text-slate-500">
-          <Link href="/login" className="text-teal-800 hover:underline">
+        <p className="mt-4 text-sm text-muted">
+          <Link href="/login" className="text-primary hover:underline">
             {t('auth.backToSignIn')}
           </Link>
         </p>

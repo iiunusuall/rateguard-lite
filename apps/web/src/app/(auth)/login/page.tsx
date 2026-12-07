@@ -75,7 +75,7 @@ function LoginForm() {
               <Label htmlFor="password">{t('auth.password')}</Label>
               <Link
                 href="/forgot-password"
-                className="text-xs text-teal-800 hover:underline"
+                className="text-xs text-primary hover:underline"
               >
                 {t('auth.forgotPassword')}
               </Link>
@@ -91,14 +91,14 @@ function LoginForm() {
               className="ltr-isolate"
             />
           </div>
-          {error ? <p className="text-sm text-red-700">{error}</p> : null}
+          {error ? <p className="text-sm text-danger">{error}</p> : null}
           <Button type="submit" className="w-full" disabled={mutation.isPending}>
             {mutation.isPending ? t('auth.signingIn') : t('auth.signIn')}
           </Button>
         </form>
-        <p className="mt-4 text-sm text-slate-500">
+        <p className="mt-4 text-sm text-muted">
           {t('auth.noAccount')}{' '}
-          <Link href={registerHref} className="text-teal-800 hover:underline">
+          <Link href={registerHref} className="text-primary hover:underline">
             {t('auth.register')}
           </Link>
         </p>
@@ -109,7 +109,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<p className="text-slate-500">…</p>}>
+    <Suspense fallback={<p className="text-muted">…</p>}>
       <LoginForm />
     </Suspense>
   );

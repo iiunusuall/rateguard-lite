@@ -72,13 +72,13 @@ function ResetPasswordForm() {
               className="ltr-isolate"
             />
           </div>
-          {error ? <p className="text-sm text-red-700">{error}</p> : null}
+          {error ? <p className="text-sm text-danger">{error}</p> : null}
           <Button type="submit" className="w-full" disabled={mutation.isPending}>
             {mutation.isPending ? t('auth.updating') : t('auth.updatePassword')}
           </Button>
         </form>
-        <p className="mt-4 text-sm text-slate-500">
-          <Link href="/login" className="text-teal-800 hover:underline">
+        <p className="mt-4 text-sm text-muted">
+          <Link href="/login" className="text-primary hover:underline">
             {t('auth.backToSignIn')}
           </Link>
         </p>
@@ -90,7 +90,7 @@ function ResetPasswordForm() {
 export default function ResetPasswordPage() {
   const { t } = useI18n();
   return (
-    <Suspense fallback={<p className="text-slate-500">{t('common.loading')}</p>}>
+    <Suspense fallback={<p className="text-muted">{t('common.loading')}</p>}>
       <ResetPasswordForm />
     </Suspense>
   );
