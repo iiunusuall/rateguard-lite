@@ -1,0 +1,58 @@
+import { z } from 'zod';
+import {
+  assertSafeCorsConfiguration,
+  assertSafeGatewayLoopbackConfiguration,
+} from './production-guards';
+
+const envSchema = z.object({
+  NODE_ENV: z
+    .enum(['development', 'production', 'test'])
+    .default('development'),
+  PORT: z.string().default('3000'),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  REDIS_URL: z.string().default('redis://localhost:6379'),
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  JWT_EXPIRES_IN: z.string().default('1h'),
+  CORS_ORIGIN: z.string().default('http://localhost:3001'),
+  AUTH_RATE_LIMIT_PER_MINUTE: z.string().default('20'),
+  GATEWAY_ALLOW_LOOPBACK: z.enum(['true', 'false']).optional(),
+  GATEWAY_MAX_BODY_BYTES: z.string().default('1048576'),
+  ANALYTICS_RETENTION_DAYS: z.string().default('90'),
+  INVITATION_EXPIRES_DAYS: z.string().default('7'),
+  WEB_APP_URL: z.string().url().optional(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.string().optional(),
+  SMTP_SECURE: z.enum(['true', 'false']).optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
+  ENCRYPTION_KEY: z.string().optional(),
+  TRUST_PROXY: z.enum(['true', 'false']).optional(),
+});
+
+export type EnvConfig = z.infer<typeof envSchema>;
+
+export function validateEnv(config: Record<string, unknown>): EnvConfig {
+  const result = envSchema.safeParse(config);
+  if (!result.success) {
+    const message = result.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Environment validation failed: ${message}`);
+  }
+
+  const data = result.data;
+  try {
+    assertSafeCorsConfiguration(data.NODE_ENV, data.CORS_ORIGIN);
+    assertSafeGatewayLoopbackConfiguration(
+      data.NODE_ENV,
+      data.GATEWAY_ALLOW_LOOPBACK,
+    );
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'Unsafe production configuration';
+    throw new Error(`Environment validation failed: ${message}`);
+  }
+
+  return data;
+}

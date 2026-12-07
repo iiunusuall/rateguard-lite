@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci_password_not_for_prod
+          POSTGRES_DB: rateguard_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d rateguard_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # CI-only placeholders — never reuse for real deployments.
+      DATABASE_URL: postgresql://ci:ci_password_not_for_prod@localhost:5432/rateguard_ci?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-only-jwt-secret-32chars-min!!
+      JWT_EXPIRES_IN: 1h
+      CORS_ORIGIN: http://localhost:3001
+      WEB_APP_URL: http://localhost:3001
+      AUTH_RATE_LIMIT_PER_MINUTE: '20'
+      GATEWAY_MAX_BODY_BYTES: '1048576'
+      ANALYTICS_RETENTION_DAYS: '90'
+      # 32 zero bytes as base64 — CI fixture only.
+      ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build:shared
+
+      - name: Generate Prisma Client
+        run: npm run prisma:generate
+
+      - name: API unit tests
+        run: npm run test -w @rateguard/api -- --ci --forceExit
+
+      - name: Apply Prisma migrations (CI database)
+        run: npm run prisma:deploy
+        env:
+          DATABASE_URL: postgresql://ci:ci_password_not_for_prod@localhost:5432/rateguard_ci?schema=public
+
+      - name: API E2E tests
+        run: npm run test:e2e -w @rateguard/api
+        env:
+          # jest-e2e.js also forces these; set explicitly for clarity.
+          NODE_ENV: test
+          GATEWAY_ALLOW_LOOPBACK: 'true'
+          DATABASE_URL: postgresql://ci:ci_password_not_for_prod@localhost:5432/rateguard_ci?schema=public
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: ci-only-jwt-secret-32chars-min!!
+          ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          CORS_ORIGIN: http://localhost:3001
+          WEB_APP_URL: http://localhost:3001
+
+      - name: Frontend tests
+        run: npm run test -w @rateguard/web
+
+      - name: Build API
+        run: npm run build:api
+
+      - name: Build frontend
+        run: npm run build:web
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'

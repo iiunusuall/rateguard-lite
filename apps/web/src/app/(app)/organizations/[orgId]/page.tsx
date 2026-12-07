@@ -1,0 +1,209 @@
+'use client';
+
+import Link from 'next/link';
+import { FormEvent, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  getOrganization,
+  listMembers,
+} from '@/features/organizations/api';
+import { createProject, listProjects } from '@/features/projects/api';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { ApiError } from '@/lib/api';
+import { useI18n } from '@/i18n/provider';
+
+export default function OrganizationDetailPage() {
+  const params = useParams<{ orgId: string }>();
+  const orgId = params.orgId;
+  const queryClient = useQueryClient();
+  const { t } = useI18n();
+
+  const [projectName, setProjectName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const orgQuery = useQuery({
+    queryKey: ['organization', orgId],
+    queryFn: () => getOrganization(orgId),
+  });
+  const projectsQuery = useQuery({
+    queryKey: ['projects', orgId],
+    queryFn: () => listProjects(orgId),
+  });
+  const membersQuery = useQuery({
+    queryKey: ['members', orgId],
+    queryFn: () => listMembers(orgId),
+  });
+
+  const createProjectMutation = useMutation({
+    mutationFn: (name: string) => createProject(orgId, { name }),
+    onSuccess: async () => {
+      setProjectName('');
+      setError(null);
+      await queryClient.invalidateQueries({ queryKey: ['projects', orgId] });
+    },
+    onError: (err) =>
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : t('organization.projectCreateFailed'),
+      ),
+  });
+
+  function onCreateProject(e: FormEvent) {
+    e.preventDefault();
+    createProjectMutation.mutate(projectName);
+  }
+
+  if (orgQuery.isLoading) {
+    return <p className="text-slate-500">{t('organization.loading')}</p>;
+  }
+
+  if (orgQuery.isError || !orgQuery.data) {
+    return <p className="text-red-700">{t('organization.unavailable')}</p>;
+  }
+
+  const org = orgQuery.data;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="text-sm text-slate-500">
+          <Link href="/organizations" className="hover:underline">
+            {t('nav.organizations')}
+          </Link>
+        </p>
+        <h1 className="mt-1 text-3xl font-semibold text-slate-900">{org.name}</h1>
+        <p className="text-slate-600">
+          <span className="ltr-isolate">{org.slug}</span>
+          {' · '}
+          {t('organization.yourRole')} {org.role}
+        </p>
+      </div>
+
+      {error ? <p className="text-sm text-red-700">{error}</p> : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('organization.projectsTitle')}</CardTitle>
+          <CardDescription>
+            {t('organization.projectsDescription')}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form className="flex flex-wrap gap-3" onSubmit={onCreateProject}>
+            <Input
+              placeholder={t('organization.projectNamePlaceholder')}
+              required
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              className="max-w-xs"
+            />
+            <Button type="submit" disabled={createProjectMutation.isPending}>
+              {createProjectMutation.isPending
+                ? t('organization.creating')
+                : t('organization.addProject')}
+            </Button>
+          </form>
+
+          {projectsQuery.isLoading ? (
+            <p className="text-slate-500">{t('organization.loadingProjects')}</p>
+          ) : null}
+          {(projectsQuery.data?.length ?? 0) === 0 && !projectsQuery.isLoading ? (
+            <p className="text-sm text-slate-500">
+              {t('organization.noProjects')}
+            </p>
+          ) : null}
+          <div className="space-y-2">
+            {projectsQuery.data?.map((project) => (
+              <div
+                key={project.id}
+                className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2"
+              >
+                <div>
+                  <p className="font-medium text-slate-900">{project.name}</p>
+                  <p className="text-xs text-slate-500 ltr-isolate">
+                    {project.slug}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Link href={`/organizations/${orgId}/projects/${project.id}`}>
+                    <Button size="sm" variant="secondary">
+                      {t('organization.apiKeys')}
+                    </Button>
+                  </Link>
+                  <Link
+                    href={`/organizations/${orgId}/projects/${project.id}/monitoring`}
+                  >
+                    <Button size="sm" variant="ghost">
+                      {t('nav.monitoring')}
+                    </Button>
+                  </Link>
+                  <Link
+                    href={`/organizations/${orgId}/projects/${project.id}/policies`}
+                  >
+                    <Button size="sm" variant="ghost">
+                      {t('organization.policies')}
+                    </Button>
+                  </Link>
+                  <Link
+                    href={`/organizations/${orgId}/projects/${project.id}/upstreams`}
+                  >
+                    <Button size="sm" variant="ghost">
+                      {t('organization.upstreams')}
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('organization.membersTitle')}</CardTitle>
+          <CardDescription>
+            {t('organization.membersDescription')}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <Link href={`/organizations/${orgId}/members`}>
+              <Button size="sm">{t('organization.manageMembers')}</Button>
+            </Link>
+            {(org.role === 'OWNER' || org.role === 'ADMIN') && (
+              <Link href={`/organizations/${orgId}/audit`}>
+                <Button size="sm" variant="secondary">
+                  {t('organization.viewAudit')}
+                </Button>
+              </Link>
+            )}
+          </div>
+          <div className="space-y-2">
+            {membersQuery.data?.slice(0, 5).map((member) => (
+              <div
+                key={member.id}
+                className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 text-sm"
+              >
+                <span>
+                  <span className="ltr-isolate">{member.email}</span>
+                  {member.name ? ` · ${member.name}` : ''}
+                </span>
+                <span className="text-slate-500">{member.role}</span>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

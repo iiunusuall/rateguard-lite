@@ -1,0 +1,326 @@
+generator client {
+  provider = "prisma-client-js"
+  // Monorepo: generate into the hoisted root node_modules so @prisma/client resolves.
+  output   = "../../../node_modules/.prisma/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  MEMBER
+  /// Legacy SaaS leftover. Not assignable via invites/role APIs. Kept for DB compatibility.
+  BILLING
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+enum ApiKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum PolicyStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum UpstreamStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum GatewayEventCategory {
+  SUCCESS
+  CLIENT_AUTH
+  RATE_LIMITED
+  UPSTREAM_ERROR
+  GATEWAY_ERROR
+}
+
+enum WebhookStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model User {
+  id                 String                    @id @default(cuid())
+  email              String                    @unique
+  name               String?
+  passwordHash       String
+  emailVerifiedAt    DateTime?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  apiKeys            ApiKey[]
+  memberships        Membership[]
+  auditLogs          AuditLog[]                @relation("AuditActor")
+  passwordResets     PasswordResetToken[]
+  invitationsSent    OrganizationInvitation[]  @relation("InvitationInviter")
+  invitationsAccepted OrganizationInvitation[] @relation("InvitationAcceptor")
+}
+
+model Organization {
+  id           String                    @id @default(cuid())
+  name         String
+  slug         String                    @unique
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+  memberships  Membership[]
+  projects     Project[]
+  auditLogs    AuditLog[]
+  invitations  OrganizationInvitation[]
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           OrgRole      @default(MEMBER)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+}
+
+/// Pending org invite. Stores only tokenHash — never the raw invitation token.
+model OrganizationInvitation {
+  id               String           @id @default(cuid())
+  organizationId   String
+  email            String
+  role             OrgRole
+  tokenHash        String           @unique
+  status           InvitationStatus @default(PENDING)
+  invitedByUserId  String
+  acceptedByUserId String?
+  expiresAt        DateTime
+  acceptedAt       DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy        User             @relation("InvitationInviter", fields: [invitedByUserId], references: [id], onDelete: Cascade)
+  acceptedBy       User?            @relation("InvitationAcceptor", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, email, status])
+  @@index([expiresAt])
+}
+
+model Project {
+  id             String            @id @default(cuid())
+  organizationId String
+  name           String
+  slug           String
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  apiKeys         ApiKey[]
+  policies        RateLimitPolicy[]
+  rateLimitRules  RateLimitRule[]
+  upstreams       Upstream[]
+  gatewayEvents   GatewayRequestEvent[]
+  webhook         ProjectWebhook?
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+}
+
+/// Project webhook destination. At most one row per project (MVP).
+/// signingSecretEnc is AES-256-GCM ciphertext; never store plaintext secrets.
+model ProjectWebhook {
+  id                String                 @id @default(cuid())
+  projectId         String                 @unique
+  url               String
+  status            WebhookStatus          @default(ACTIVE)
+  /// Subset of gateway categories to notify. MVP supports RATE_LIMITED, UPSTREAM_ERROR, GATEWAY_ERROR.
+  eventCategories   GatewayEventCategory[]
+  signingSecretEnc  String
+  signingSecretHint String
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  project           Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
+}
+
+model Upstream {
+  id               String         @id @default(cuid())
+  projectId        String
+  name             String
+  slug             String
+  baseUrl          String
+  status           UpstreamStatus @default(ACTIVE)
+  connectTimeoutMs Int            @default(10000)
+  /// Non-secret configuration notes only. Do not store credentials here.
+  metadata         Json?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  project          Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  gatewayEvents    GatewayRequestEvent[]
+
+  @@unique([projectId, slug])
+  @@index([projectId, status])
+}
+
+/// Durable gateway analytics event. Never stores raw keys, secrets, or bodies.
+model GatewayRequestEvent {
+  id           String               @id @default(cuid())
+  projectId    String
+  apiKeyId     String?
+  upstreamId   String?
+  method       String
+  path         String
+  statusCode   Int
+  category     GatewayEventCategory
+  latencyMs    Int?
+  rateLimited  Boolean              @default(false)
+  upstreamSlug String?
+  createdAt    DateTime             @default(now())
+  project      Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  apiKey       ApiKey?              @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  upstream     Upstream?            @relation(fields: [upstreamId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt])
+  @@index([projectId, category, createdAt])
+  @@index([apiKeyId, createdAt])
+  @@index([upstreamId, createdAt])
+}
+
+/// Granular rate-limit rule dimension (Phase 7).
+enum RateLimitRuleScope {
+  API_KEY
+  CLIENT_IP
+  USER
+  ENDPOINT
+}
+
+model RateLimitPolicy {
+  id                  String       @id @default(cuid())
+  projectId           String
+  name                String
+  description         String?
+  shortLimit          Int
+  shortWindowSeconds  Int
+  longLimit           Int
+  longWindowSeconds   Int
+  /// Optional additional fixed windows: [{ name?, limit, windowSeconds }]
+  extraWindows        Json?
+  /// Optional burst fixed-window (spike protection). Null = disabled.
+  burstLimit          Int?
+  burstWindowSeconds  Int?
+  /// Optional long-term quota (separate from short/long rate windows).
+  quotaLimit          Int?
+  quotaPeriodSeconds  Int?
+  status              PolicyStatus @default(ACTIVE)
+  isDefault           Boolean      @default(false)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  project             Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  apiKeys             ApiKey[]
+  rules               RateLimitRule[]
+
+  @@index([projectId, status])
+  @@index([projectId, isDefault])
+}
+
+/// Project-scoped granular limit. When policyId is set, applies only if that policy is active for the key.
+model RateLimitRule {
+  id              String             @id @default(cuid())
+  projectId       String
+  policyId        String?
+  name            String
+  /// Lower number = evaluated earlier (still AND-enforced with peers).
+  priority        Int                @default(100)
+  scope           RateLimitRuleScope
+  matchMethod     String?
+  matchPathPrefix String?
+  limit           Int
+  windowSeconds   Int
+  status          PolicyStatus       @default(ACTIVE)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  project         Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  policy          RateLimitPolicy?   @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
+  @@index([policyId, status])
+  @@index([projectId, priority])
+}
+
+model ApiKey {
+  id                String           @id @default(cuid())
+  userId            String
+  projectId         String
+  policyId          String?
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project           Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  policy            RateLimitPolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  name              String
+  keyPrefix         String
+  keyHash           String           @unique
+  status            ApiKeyStatus     @default(ACTIVE)
+  /// Legacy fallback limits when no policy is resolved.
+  requestsPerMinute Int              @default(60)
+  requestsPerDay    Int              @default(10000)
+  expiresAt         DateTime?
+  lastUsedAt        DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  auditLogs         ApiKeyAuditLog[]
+  gatewayEvents     GatewayRequestEvent[]
+
+  @@index([userId, status])
+  @@index([projectId, status])
+  @@index([policyId])
+  @@index([keyPrefix])
+}
+
+model ApiKeyAuditLog {
+  id        String   @id @default(cuid())
+  apiKeyId  String
+  apiKey    ApiKey   @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+  action    String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([apiKeyId, createdAt])
+}
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  organizationId String?
+  actorUserId    String?
+  action         String
+  entityType     String?
+  entityId       String?
+  metadata       Json?
+  createdAt      DateTime      @default(now())
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  actor          User?         @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}

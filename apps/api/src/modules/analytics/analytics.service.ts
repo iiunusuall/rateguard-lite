@@ -1,0 +1,454 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { GatewayEventCategory, Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { isAnalyticsSchemaReady } from './analytics-schema';
+import {
+  ANALYTICS_EXPORT_MAX_ROWS,
+  buildAnalyticsCsv,
+  toAnalyticsExportRow,
+  type AnalyticsExportRow,
+} from './analytics-export.util';
+
+export type AnalyticsRange = {
+  from: Date;
+  to: Date;
+};
+
+export type AnalyticsExportFormat = 'csv' | 'json';
+
+@Injectable()
+export class AnalyticsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async overview(orgId: string, projectId: string, range: AnalyticsRange) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const where = this.baseWhere(projectId, range);
+
+    const [total, success, rateLimited, upstreamErrors, authErrors, gatewayErrors, latency] =
+      await Promise.all([
+        this.prisma.gatewayRequestEvent.count({ where }),
+        this.prisma.gatewayRequestEvent.count({
+          where: { ...where, category: GatewayEventCategory.SUCCESS },
+        }),
+        this.prisma.gatewayRequestEvent.count({
+          where: { ...where, category: GatewayEventCategory.RATE_LIMITED },
+        }),
+        this.prisma.gatewayRequestEvent.count({
+          where: { ...where, category: GatewayEventCategory.UPSTREAM_ERROR },
+        }),
+        this.prisma.gatewayRequestEvent.count({
+          where: { ...where, category: GatewayEventCategory.CLIENT_AUTH },
+        }),
+        this.prisma.gatewayRequestEvent.count({
+          where: { ...where, category: GatewayEventCategory.GATEWAY_ERROR },
+        }),
+        this.prisma.gatewayRequestEvent.aggregate({
+          where: { ...where, latencyMs: { not: null } },
+          _avg: { latencyMs: true },
+        }),
+      ]);
+
+    const failed = total - success;
+    return {
+      range: { from: range.from.toISOString(), to: range.to.toISOString() },
+      totals: {
+        requests: total,
+        successful: success,
+        failed: Math.max(failed, 0),
+        rateLimited,
+        upstreamErrors,
+        clientAuthErrors: authErrors,
+        gatewayErrors,
+        averageLatencyMs: latency._avg.latencyMs
+          ? Math.round(latency._avg.latencyMs)
+          : null,
+      },
+    };
+  }
+
+  async timeseries(orgId: string, projectId: string, range: AnalyticsRange) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const bucketHours = this.bucketHours(range);
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        bucket: Date;
+        total: bigint;
+        successful: bigint;
+        failed: bigint;
+        rate_limited: bigint;
+      }>
+    >`
+      SELECT
+        to_timestamp(floor(extract(epoch from "createdAt") / ${bucketHours * 3600}) * ${bucketHours * 3600}) AS bucket,
+        COUNT(*)::bigint AS total,
+        COUNT(*) FILTER (WHERE category = 'SUCCESS')::bigint AS successful,
+        COUNT(*) FILTER (WHERE category <> 'SUCCESS')::bigint AS failed,
+        COUNT(*) FILTER (WHERE category = 'RATE_LIMITED')::bigint AS rate_limited
+      FROM "GatewayRequestEvent"
+      WHERE "projectId" = ${projectId}
+        AND "createdAt" >= ${range.from}
+        AND "createdAt" <= ${range.to}
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `;
+
+    return {
+      range: { from: range.from.toISOString(), to: range.to.toISOString() },
+      bucketHours,
+      points: rows.map((row) => ({
+        timestamp: new Date(row.bucket).toISOString(),
+        total: Number(row.total),
+        successful: Number(row.successful),
+        failed: Number(row.failed),
+        rateLimited: Number(row.rate_limited),
+      })),
+    };
+  }
+
+  async statusDistribution(
+    orgId: string,
+    projectId: string,
+    range: AnalyticsRange,
+  ) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const grouped = await this.prisma.gatewayRequestEvent.groupBy({
+      by: ['statusCode'],
+      where: this.baseWhere(projectId, range),
+      _count: { _all: true },
+      orderBy: { statusCode: 'asc' },
+    });
+    return {
+      items: grouped.map((item) => ({
+        statusCode: item.statusCode,
+        count: item._count._all,
+      })),
+    };
+  }
+
+  async errorBreakdown(orgId: string, projectId: string, range: AnalyticsRange) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const grouped = await this.prisma.gatewayRequestEvent.groupBy({
+      by: ['category'],
+      where: {
+        ...this.baseWhere(projectId, range),
+        category: { not: GatewayEventCategory.SUCCESS },
+      },
+      _count: { _all: true },
+    });
+    return {
+      items: grouped.map((item) => ({
+        category: item.category,
+        count: item._count._all,
+      })),
+    };
+  }
+
+  async topApiKeys(
+    orgId: string,
+    projectId: string,
+    range: AnalyticsRange,
+    limit = 10,
+  ) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const grouped = await this.prisma.gatewayRequestEvent.groupBy({
+      by: ['apiKeyId'],
+      where: {
+        ...this.baseWhere(projectId, range),
+        apiKeyId: { not: null },
+      },
+      _count: { _all: true },
+      orderBy: { _count: { apiKeyId: 'desc' } },
+      take: Math.min(Math.max(limit, 1), 50),
+    });
+    const ids = grouped
+      .map((g) => g.apiKeyId)
+      .filter((id): id is string => Boolean(id));
+    const keys = await this.prisma.apiKey.findMany({
+      where: { id: { in: ids }, projectId },
+      select: { id: true, name: true, keyPrefix: true, status: true },
+    });
+    const byId = new Map(keys.map((k) => [k.id, k]));
+    return {
+      items: grouped.map((g) => {
+        const key = g.apiKeyId ? byId.get(g.apiKeyId) : undefined;
+        return {
+          apiKeyId: g.apiKeyId,
+          name: key?.name ?? 'Unknown key',
+          keyPrefix: key?.keyPrefix ?? null,
+          status: key?.status ?? null,
+          requests: g._count._all,
+        };
+      }),
+    };
+  }
+
+  async topUpstreams(
+    orgId: string,
+    projectId: string,
+    range: AnalyticsRange,
+    limit = 10,
+  ) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const grouped = await this.prisma.gatewayRequestEvent.groupBy({
+      by: ['upstreamId', 'upstreamSlug'],
+      where: this.baseWhere(projectId, range),
+      _count: { _all: true },
+      orderBy: { _count: { upstreamId: 'desc' } },
+      take: Math.min(Math.max(limit, 1), 50),
+    });
+    const ids = grouped
+      .map((g) => g.upstreamId)
+      .filter((id): id is string => Boolean(id));
+    const upstreams = await this.prisma.upstream.findMany({
+      where: { id: { in: ids }, projectId },
+      select: { id: true, name: true, slug: true, status: true },
+    });
+    const byId = new Map(upstreams.map((u) => [u.id, u]));
+    return {
+      items: grouped.map((g) => {
+        const upstream = g.upstreamId ? byId.get(g.upstreamId) : undefined;
+        return {
+          upstreamId: g.upstreamId,
+          name: upstream?.name ?? g.upstreamSlug ?? 'Unknown upstream',
+          slug: upstream?.slug ?? g.upstreamSlug,
+          status: upstream?.status ?? null,
+          requests: g._count._all,
+        };
+      }),
+    };
+  }
+
+  async recentActivity(
+    orgId: string,
+    projectId: string,
+    range: AnalyticsRange,
+    page = 1,
+    pageSize = 20,
+  ) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const take = Math.min(Math.max(pageSize, 1), 100);
+    const skip = (Math.max(page, 1) - 1) * take;
+    const where = this.baseWhere(projectId, range);
+    const [total, rows] = await Promise.all([
+      this.prisma.gatewayRequestEvent.count({ where }),
+      this.prisma.gatewayRequestEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: {
+          apiKey: { select: { id: true, name: true, keyPrefix: true } },
+          upstream: { select: { id: true, name: true, slug: true } },
+        },
+      }),
+    ]);
+
+    return {
+      page: Math.max(page, 1),
+      pageSize: take,
+      total,
+      items: rows.map((row) => ({
+        id: row.id,
+        method: row.method,
+        path: row.path,
+        statusCode: row.statusCode,
+        category: row.category,
+        latencyMs: row.latencyMs,
+        rateLimited: row.rateLimited,
+        upstreamSlug: row.upstreamSlug,
+        createdAt: row.createdAt.toISOString(),
+        apiKey: row.apiKey
+          ? {
+              id: row.apiKey.id,
+              name: row.apiKey.name,
+              keyPrefix: row.apiKey.keyPrefix,
+            }
+          : null,
+        upstream: row.upstream
+          ? {
+              id: row.upstream.id,
+              name: row.upstream.name,
+              slug: row.upstream.slug,
+            }
+          : null,
+      })),
+    };
+  }
+
+  async utilization(orgId: string, projectId: string, range: AnalyticsRange) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const where = this.baseWhere(projectId, range);
+    const [total, rateLimited] = await Promise.all([
+      this.prisma.gatewayRequestEvent.count({ where }),
+      this.prisma.gatewayRequestEvent.count({
+        where: { ...where, rateLimited: true },
+      }),
+    ]);
+    return {
+      requests: total,
+      rateLimited,
+      utilizationPercent:
+        total === 0 ? 0 : Math.round((rateLimited / total) * 1000) / 10,
+    };
+  }
+
+  /**
+   * Project-scoped event export for CSV/JSON downloads.
+   * Caps rows at ANALYTICS_EXPORT_MAX_ROWS to bound memory and query cost.
+   */
+  async exportEvents(
+    orgId: string,
+    projectId: string,
+    range: AnalyticsRange,
+    format: AnalyticsExportFormat,
+  ) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const where = this.baseWhere(projectId, range);
+    const [totalMatching, rows, overview] = await Promise.all([
+      this.prisma.gatewayRequestEvent.count({ where }),
+      this.prisma.gatewayRequestEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: ANALYTICS_EXPORT_MAX_ROWS,
+        include: {
+          apiKey: { select: { name: true, keyPrefix: true } },
+          upstream: { select: { name: true, slug: true } },
+        },
+      }),
+      this.overview(orgId, projectId, range),
+    ]);
+
+    const items: AnalyticsExportRow[] = rows.map((row) =>
+      toAnalyticsExportRow({
+        createdAt: row.createdAt,
+        category: row.category,
+        method: row.method,
+        path: row.path,
+        statusCode: row.statusCode,
+        latencyMs: row.latencyMs,
+        rateLimited: row.rateLimited,
+        apiKey: row.apiKey,
+        upstream: row.upstream,
+        upstreamSlug: row.upstreamSlug,
+      }),
+    );
+
+    const truncated = totalMatching > items.length;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const baseName = `rateguard-analytics-${projectId.slice(0, 8)}-${stamp}`;
+
+    if (format === 'csv') {
+      return {
+        format: 'csv' as const,
+        filename: `${baseName}.csv`,
+        contentType: 'text/csv; charset=utf-8',
+        body: buildAnalyticsCsv(items),
+        totalMatching,
+        returned: items.length,
+        truncated,
+        maxRows: ANALYTICS_EXPORT_MAX_ROWS,
+      };
+    }
+
+    return {
+      format: 'json' as const,
+      filename: `${baseName}.json`,
+      contentType: 'application/json; charset=utf-8',
+      body: {
+        meta: {
+          organizationId: orgId,
+          projectId,
+          exportedAt: new Date().toISOString(),
+          range: {
+            from: range.from.toISOString(),
+            to: range.to.toISOString(),
+          },
+          format: 'json' as const,
+          maxRows: ANALYTICS_EXPORT_MAX_ROWS,
+          totalMatching,
+          returned: items.length,
+          truncated,
+        },
+        summary: overview.totals,
+        items,
+      },
+      totalMatching,
+      returned: items.length,
+      truncated,
+      maxRows: ANALYTICS_EXPORT_MAX_ROWS,
+    };
+  }
+
+  parseExportFormat(raw?: string): AnalyticsExportFormat {
+    const value = (raw ?? 'json').trim().toLowerCase();
+    if (value !== 'csv' && value !== 'json') {
+      throw new BadRequestException('format must be csv or json');
+    }
+    return value;
+  }
+
+  parseRange(query: {
+    range?: string;
+    from?: string;
+    to?: string;
+  }): AnalyticsRange {
+    const to = query.to ? new Date(query.to) : new Date();
+    if (Number.isNaN(to.getTime())) {
+      throw new NotFoundException('Invalid to date');
+    }
+    if (query.from) {
+      const from = new Date(query.from);
+      if (Number.isNaN(from.getTime()) || from > to) {
+        throw new NotFoundException('Invalid from date');
+      }
+      return { from, to };
+    }
+    const preset = query.range ?? '24h';
+    const ms =
+      preset === '7d'
+        ? 7 * 24 * 60 * 60 * 1000
+        : preset === '30d'
+          ? 30 * 24 * 60 * 60 * 1000
+          : 24 * 60 * 60 * 1000;
+    return { from: new Date(to.getTime() - ms), to };
+  }
+
+  private bucketHours(range: AnalyticsRange): number {
+    const spanMs = range.to.getTime() - range.from.getTime();
+    const days = spanMs / (24 * 60 * 60 * 1000);
+    if (days <= 2) return 1;
+    if (days <= 14) return 6;
+    return 24;
+  }
+
+  private baseWhere(
+    projectId: string,
+    range: AnalyticsRange,
+  ): Prisma.GatewayRequestEventWhereInput {
+    return {
+      projectId,
+      createdAt: { gte: range.from, lte: range.to },
+    };
+  }
+
+  private async assertReadyAndProject(orgId: string, projectId: string) {
+    const ready = await isAnalyticsSchemaReady(this.prisma);
+    if (!ready) {
+      throw new ServiceUnavailableException(
+        'Analytics schema is not applied yet. Run the Phase 4 migration first.',
+      );
+    }
+    const project = await this.prisma.project.findFirst({
+      where: { id: projectId, organizationId: orgId },
+      select: { id: true },
+    });
+    if (!project) {
+      throw new NotFoundException('Project not found');
+    }
+  }
+}

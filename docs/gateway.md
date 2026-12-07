@@ -1,0 +1,51 @@
+# API Gateway usage
+
+## Configure an upstream
+
+Authenticated dashboard or API:
+
+```http
+POST /v1/organizations/{orgId}/projects/{projectId}/upstreams
+Authorization: Bearer <session>
+Content-Type: application/json
+
+{
+  "name": "Payments API",
+  "slug": "payments",
+  "baseUrl": "https://api.example.com",
+  "connectTimeoutMs": 10000
+}
+```
+
+Upstream must be `ACTIVE` to receive traffic.
+
+## Call the gateway
+
+```http
+POST /v1/gateway/payments/v1/charges
+X-API-Key: rg_live_…
+Content-Type: application/json
+
+{"amount": 1000}
+```
+
+Path after the slug is forwarded to the upstream base URL.
+
+## Behavior
+
+1. Validate API key
+2. Enforce rate-limit policy
+3. Resolve upstream by slug within the key’s project
+4. Forward method, path, query, and body
+5. Return upstream status/body (filtered headers)
+
+## Security constraints
+
+- Private / loopback / reserved destinations are blocked (SSRF). DNS is resolved on every outbound request; **all** A/AAAA records must be allowed or the request fails.
+- Connections are **IP-pinned** to the validated addresses. The original hostname is kept for TLS SNI, certificate checks, and `Host`. Redirects are not followed.
+- `GATEWAY_ALLOW_LOOPBACK=true` is for local automated tests only and **cannot be set in production**.
+- Upstream response bodies are capped by `GATEWAY_MAX_BODY_BYTES`.
+- Hop-by-hop headers, cookies, and `X-API-Key` are not forwarded.
+- Upstream credentials are not stored by RateGuard Lite in the current design.
+
+Non-production Swagger UI: `http://localhost:3000/docs`.

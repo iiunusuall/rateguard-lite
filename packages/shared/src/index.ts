@@ -1,0 +1,358 @@
+/**
+ * Shared contracts for RateGuard Lite.
+ */
+
+export const RATEGUARD_SERVICE_NAME = 'rateguard-lite' as const;
+
+export const SESSION_COOKIE_NAME = 'rg_session' as const;
+
+export type HealthStatus = 'ok' | 'degraded';
+
+export type HealthCheckState = 'up' | 'down';
+
+export type HealthResponse = {
+  status: HealthStatus;
+  service: typeof RATEGUARD_SERVICE_NAME;
+  checks: {
+    postgres: HealthCheckState;
+    redis: HealthCheckState;
+  };
+  timestamp: string;
+};
+
+export type MembershipRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'BILLING';
+
+export type ApiErrorEnvelope = {
+  statusCode: number;
+  message: string | string[];
+  error?: string;
+  path?: string;
+  timestamp?: string;
+};
+
+export type AuthSessionUser = {
+  id: string;
+  email: string;
+  name: string | null;
+};
+
+export type AuthSessionResponse = {
+  user: AuthSessionUser;
+  /** Present for API/Bearer clients; browser sessions use HttpOnly cookie. */
+  accessToken?: string;
+  tokenType?: 'Bearer';
+};
+
+/** @deprecated Prefer AuthSessionResponse — kept for transitional clients. */
+export type AuthTokenResponse = {
+  accessToken: string;
+  tokenType: 'Bearer';
+  user: {
+    id: string;
+    email: string;
+    name?: string | null;
+  };
+};
+
+export type UserProfile = {
+  id: string;
+  email: string;
+  name: string | null;
+  emailVerifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type OrganizationDto = {
+  id: string;
+  name: string;
+  slug: string;
+  createdAt: string;
+  updatedAt: string;
+  role?: MembershipRole;
+};
+
+export type MembershipDto = {
+  id: string;
+  userId: string;
+  organizationId: string;
+  role: MembershipRole;
+  email: string;
+  name: string | null;
+  createdAt: string;
+};
+
+/** Roles that may be assigned via invites / role-change APIs. */
+export type AssignableMembershipRole = 'ADMIN' | 'MEMBER';
+
+export type InvitationStatus = 'PENDING' | 'ACCEPTED' | 'REVOKED';
+
+export type OrganizationInvitationDto = {
+  id: string;
+  organizationId: string;
+  email: string;
+  role: AssignableMembershipRole;
+  status: InvitationStatus;
+  expiresAt: string;
+  createdAt: string;
+  invitedBy: {
+    id: string;
+    email: string;
+    name: string | null;
+  };
+  /** True when expiresAt is in the past while status is still PENDING. */
+  expired: boolean;
+};
+
+export type EmailDeliveryStatus =
+  | 'sent'
+  | 'failed'
+  | 'not_configured'
+  | 'skipped';
+
+export type EmailDeliveryResultDto = {
+  status: EmailDeliveryStatus;
+  code?: string;
+};
+
+export type OrganizationEmailStatusDto = {
+  configured: boolean;
+  status: 'ready' | 'not_configured';
+};
+
+/** Returned only from invitation create/resend — includes one-time raw token + link. */
+export type OrganizationInvitationCreatedDto = OrganizationInvitationDto & {
+  token: string;
+  inviteUrl: string;
+  emailDelivery: EmailDeliveryResultDto;
+};
+
+export type InvitationPreviewDto = {
+  organizationId: string;
+  organizationName: string;
+  email: string;
+  role: AssignableMembershipRole;
+  expiresAt: string;
+  expired: boolean;
+};
+
+export type AuditLogDto = {
+  id: string;
+  organizationId: string | null;
+  action: string;
+  entityType: string | null;
+  entityId: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  actor: {
+    id: string;
+    email: string;
+    name: string | null;
+  } | null;
+};
+
+export type PaginatedAuditLogsDto = {
+  page: number;
+  pageSize: number;
+  total: number;
+  items: AuditLogDto[];
+};
+
+export type ProjectDto = {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PolicyStatus = 'ACTIVE' | 'INACTIVE';
+
+export type RateLimitExtraWindow = {
+  name?: string;
+  limit: number;
+  windowSeconds: number;
+};
+
+export type RateLimitPolicyDto = {
+  id: string;
+  projectId: string;
+  name: string;
+  description: string | null;
+  shortLimit: number;
+  shortWindowSeconds: number;
+  longLimit: number;
+  longWindowSeconds: number;
+  /** Phase 7 optional fields (absent until advanced migration is applied). */
+  extraWindows?: RateLimitExtraWindow[] | null;
+  burstLimit?: number | null;
+  burstWindowSeconds?: number | null;
+  quotaLimit?: number | null;
+  quotaPeriodSeconds?: number | null;
+  status: PolicyStatus;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type RateLimitRuleScope = 'API_KEY' | 'CLIENT_IP' | 'USER' | 'ENDPOINT';
+
+export type RateLimitRuleDto = {
+  id: string;
+  projectId: string;
+  policyId: string | null;
+  name: string;
+  priority: number;
+  scope: RateLimitRuleScope;
+  matchMethod: string | null;
+  matchPathPrefix: string | null;
+  limit: number;
+  windowSeconds: number;
+  status: PolicyStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EffectiveLimitSource =
+  | 'api_key_policy'
+  | 'project_default'
+  | 'legacy';
+
+export type ApiKeyPublic = {
+  id: string;
+  userId: string;
+  projectId: string;
+  policyId: string | null;
+  name: string;
+  keyPrefix: string;
+  status: 'ACTIVE' | 'REVOKED';
+  requestsPerMinute: number;
+  requestsPerDay: number;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ApiKeyCreated = ApiKeyPublic & {
+  rawKey: string;
+};
+
+export type ForgotPasswordResponse = {
+  message: string;
+  /** Development-only reset token; never present in production. */
+  resetToken?: string;
+};
+
+export type UpstreamStatus = 'ACTIVE' | 'INACTIVE';
+
+export type UpstreamDto = {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  baseUrl: string;
+  status: UpstreamStatus;
+  connectTimeoutMs: number;
+  /** Non-secret configuration notes only. */
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GatewayEventCategory =
+  | 'SUCCESS'
+  | 'CLIENT_AUTH'
+  | 'RATE_LIMITED'
+  | 'UPSTREAM_ERROR'
+  | 'GATEWAY_ERROR';
+
+export type AnalyticsOverview = {
+  range: { from: string; to: string };
+  totals: {
+    requests: number;
+    successful: number;
+    failed: number;
+    rateLimited: number;
+    upstreamErrors: number;
+    clientAuthErrors: number;
+    gatewayErrors: number;
+    averageLatencyMs: number | null;
+  };
+};
+
+export type AnalyticsTimeseriesPoint = {
+  timestamp: string;
+  total: number;
+  successful: number;
+  failed: number;
+  rateLimited: number;
+};
+
+export type AnalyticsActivityItem = {
+  id: string;
+  method: string;
+  path: string;
+  statusCode: number;
+  category: GatewayEventCategory;
+  latencyMs: number | null;
+  rateLimited: boolean;
+  upstreamSlug: string | null;
+  createdAt: string;
+  apiKey: { id: string; name: string; keyPrefix: string } | null;
+  upstream: { id: string; name: string; slug: string } | null;
+};
+
+/** Flat, non-secret row used by analytics CSV/JSON exports. */
+export type AnalyticsExportRow = {
+  createdAt: string;
+  category: string;
+  method: string;
+  path: string;
+  statusCode: number;
+  latencyMs: number | null;
+  rateLimited: boolean;
+  apiKeyName: string | null;
+  apiKeyPrefix: string | null;
+  upstreamName: string | null;
+  upstreamSlug: string | null;
+};
+
+export type WebhookEventCategory =
+  | 'RATE_LIMITED'
+  | 'UPSTREAM_ERROR'
+  | 'GATEWAY_ERROR';
+
+export type ProjectWebhookDto = {
+  id: string;
+  projectId: string;
+  url: string;
+  enabled: boolean;
+  eventCategories: WebhookEventCategory[];
+  signingSecretHint: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Returned only from create/upsert (first time) or rotate-secret. */
+export type ProjectWebhookSecretDto = ProjectWebhookDto & {
+  signingSecret: string;
+};
+
+export type AnalyticsExportJson = {
+  meta: {
+    organizationId: string;
+    projectId: string;
+    exportedAt: string;
+    range: { from: string; to: string };
+    format: 'json';
+    maxRows: number;
+    totalMatching: number;
+    returned: number;
+    truncated: boolean;
+  };
+  summary: AnalyticsOverview['totals'];
+  items: AnalyticsExportRow[];
+};

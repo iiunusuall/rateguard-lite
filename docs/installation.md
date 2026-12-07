@@ -1,0 +1,75 @@
+# Installation & quick start
+
+## Prerequisites
+
+- Node.js ≥ 26.13.0
+- npm
+- Docker Engine + Compose plugin (for PostgreSQL and Redis)
+
+## Steps
+
+1. Clone the repository and enter the root directory.
+2. Copy environment defaults:
+
+```bash
+cp .env.example .env
+```
+
+PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+3. Set at least **`POSTGRES_PASSWORD`** and **`JWT_SECRET`** (≥ 32 chars) in `.env`. Compose will not start Postgres without `POSTGRES_PASSWORD`.
+4. Start data stores:
+
+```bash
+docker compose up -d postgres redis
+```
+
+Postgres/Redis listen on **localhost only** by default (see [docker.md](docker.md)).
+
+5. Install dependencies from the monorepo root:
+
+```bash
+npm install
+```
+
+6. Generate the Prisma client and apply migrations:
+
+```bash
+npm run prisma:generate
+npm run prisma:deploy
+```
+
+7. Start the API and web apps:
+
+```bash
+npm run dev:api
+npm run dev:web
+```
+
+- API: http://localhost:3000
+- Web: http://localhost:3001
+
+Register the first account in the UI. Registration creates a personal organization and default project.
+
+### Optional features
+
+- **Webhooks:** set `ENCRYPTION_KEY` and apply webhook migrations if not already deployed.
+- **Email (invites + production password reset):** configure `SMTP_*` and `WEB_APP_URL`.
+
+## Production-oriented commands
+
+```bash
+npm run build
+npm run start:prod -w @rateguard/api
+npm run start -w @rateguard/web
+```
+
+Prefer a process manager and reverse proxy in real deployments. See [docker.md](docker.md), [database.md](database.md), and [security.md](security.md).
+
+## Continuous integration
+
+Pull requests and pushes to `main` run `.github/workflows/ci.yml`: install, shared build, Prisma generate, API unit tests, API e2e (Postgres 16 + Redis 7), web Vitest, API build, web build. See the workflow file for CI-only environment variables.

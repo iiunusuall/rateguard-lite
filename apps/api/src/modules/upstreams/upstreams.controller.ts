@@ -1,0 +1,120 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { OrgRole } from '@prisma/client';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { OrgRolesGuard } from '../../common/guards/org-roles.guard';
+import { RequireRoles } from '../../common/decorators/require-roles.decorator';
+import {
+  CurrentUser,
+  type AuthUser,
+} from '../../common/decorators/current-user.decorator';
+import { UpstreamsService } from './upstreams.service';
+import { CreateUpstreamDto } from './dto/create-upstream.dto';
+import { UpdateUpstreamDto } from './dto/update-upstream.dto';
+
+@ApiTags('upstreams')
+@Controller('v1/organizations/:orgId/projects/:projectId/upstreams')
+@UseGuards(JwtAuthGuard, OrgRolesGuard)
+export class UpstreamsController {
+  constructor(private readonly upstreamsService: UpstreamsService) {}
+
+  @Post()
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
+  create(
+    @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: CreateUpstreamDto,
+  ) {
+    return this.upstreamsService.create(orgId, projectId, user.userId, dto);
+  }
+
+  @Get()
+  list(@Param('orgId') orgId: string, @Param('projectId') projectId: string) {
+    return this.upstreamsService.list(orgId, projectId);
+  }
+
+  @Get(':upstreamId')
+  getOne(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('upstreamId') upstreamId: string,
+  ) {
+    return this.upstreamsService.get(orgId, projectId, upstreamId);
+  }
+
+  @Patch(':upstreamId')
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('upstreamId') upstreamId: string,
+    @Body() dto: UpdateUpstreamDto,
+  ) {
+    return this.upstreamsService.update(
+      orgId,
+      projectId,
+      upstreamId,
+      user.userId,
+      dto,
+    );
+  }
+
+  @Post(':upstreamId/activate')
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
+  activate(
+    @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('upstreamId') upstreamId: string,
+  ) {
+    return this.upstreamsService.activate(
+      orgId,
+      projectId,
+      upstreamId,
+      user.userId,
+    );
+  }
+
+  @Post(':upstreamId/deactivate')
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
+  deactivate(
+    @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('upstreamId') upstreamId: string,
+  ) {
+    return this.upstreamsService.deactivate(
+      orgId,
+      projectId,
+      upstreamId,
+      user.userId,
+    );
+  }
+
+  @Delete(':upstreamId')
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN)
+  remove(
+    @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('upstreamId') upstreamId: string,
+  ) {
+    return this.upstreamsService.remove(
+      orgId,
+      projectId,
+      upstreamId,
+      user.userId,
+    );
+  }
+}

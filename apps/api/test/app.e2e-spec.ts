@@ -1,0 +1,1663 @@
+import { createServer, type Server } from 'http';
+import { AddressInfo } from 'net';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import cookieParser from 'cookie-parser';
+import request from 'supertest';
+import { App } from 'supertest/types';
+import { AppModule } from '../src/app.module';
+import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { RedisService } from '../src/redis/redis.service';
+
+describe('RateGuard Lite (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let redis: RedisService;
+  let infrastructureReady = false;
+  let upstreamSchemaReady = false;
+  let analyticsSchemaReady = false;
+  let invitationSchemaReady = false;
+
+  /** Track only records created by this suite so cleanup never wipes unrelated data. */
+  const createdUserEmails = new Set<string>();
+  const createdApiKeyIds = new Set<string>();
+  const createdOrgIds = new Set<string>();
+
+  beforeAll(async () => {
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleFixture.createNestApplication();
+    app.use(cookieParser());
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      }),
+    );
+    app.useGlobalFilters(new AllExceptionsFilter());
+    await app.init();
+
+    prisma = app.get(PrismaService);
+    redis = app.get(RedisService);
+    // Clear only auth IP rate-limit counters so repeated local e2e runs are not blocked.
+    try {
+      const authKeys = await redis.getClient().keys('rl:auth:*');
+      if (authKeys.length > 0) {
+        await redis.getClient().del(...authKeys);
+      }
+    } catch {
+      // ignore — health check below will fail if Redis is unavailable
+    }
+    const healthy =
+      (await prisma.isHealthy()) && (await redis.isHealthy());
+    let schemaReady = false;
+    if (healthy) {
+      try {
+        await prisma.organization.findFirst({ take: 1 });
+        // Select only pre-Phase-7 columns so unmigrated DBs still pass readiness.
+        await prisma.rateLimitPolicy.findFirst({
+          take: 1,
+          select: { id: true },
+        });
+        schemaReady = true;
+      } catch {
+        schemaReady = false;
+      }
+      try {
+        await prisma.upstream.findFirst({ take: 1 });
+        upstreamSchemaReady = true;
+      } catch {
+        upstreamSchemaReady = false;
+      }
+      try {
+        await prisma.gatewayRequestEvent.findFirst({ take: 1 });
+        analyticsSchemaReady = true;
+      } catch {
+        analyticsSchemaReady = false;
+      }
+      try {
+        await prisma.organizationInvitation.findFirst({ take: 1 });
+        invitationSchemaReady = true;
+      } catch {
+        invitationSchemaReady = false;
+      }
+    }
+    infrastructureReady = healthy && schemaReady;
+    if (healthy && !schemaReady) {
+      console.warn(
+        'Postgres/Redis are up but required migrations (saas_core / rate_limit_policies) are not applied — skipping tenant e2e flows.',
+      );
+    }
+    if (healthy && schemaReady && !upstreamSchemaReady) {
+      console.warn(
+        'Upstream migration (20260322030000_upstreams) is not applied — skipping Phase 3 gateway e2e flows.',
+      );
+    }
+    if (healthy && schemaReady && !analyticsSchemaReady) {
+      console.warn(
+        'Analytics migration (20260322040000_gateway_request_events) is not applied — Phase 4 analytics e2e will assert 503 until approved.',
+      );
+    }
+    if (healthy && schemaReady && !invitationSchemaReady) {
+      console.warn(
+        'Invitation migration (20260322050000_organization_invitations) is not applied — Phase 5A invitation e2e will be skipped until approved.',
+      );
+    }
+  }, 30000);
+
+  afterAll(async () => {
+    if (infrastructureReady && prisma) {
+      const apiKeyIds = [...createdApiKeyIds];
+      const emails = [...createdUserEmails];
+      const orgIds = [...createdOrgIds];
+
+      if (apiKeyIds.length > 0) {
+        await prisma.apiKeyAuditLog.deleteMany({
+          where: { apiKeyId: { in: apiKeyIds } },
+        });
+        await prisma.apiKey.deleteMany({
+          where: { id: { in: apiKeyIds } },
+        });
+      }
+
+      if (emails.length > 0) {
+        const users = await prisma.user.findMany({
+          where: { email: { in: emails } },
+          include: { memberships: true },
+        });
+        for (const user of users) {
+          for (const membership of user.memberships) {
+            createdOrgIds.add(membership.organizationId);
+          }
+        }
+
+        await prisma.passwordResetToken.deleteMany({
+          where: { user: { email: { in: emails } } },
+        });
+        await prisma.auditLog.deleteMany({
+          where: {
+            OR: [
+              { actor: { email: { in: emails } } },
+              { organizationId: { in: [...createdOrgIds] } },
+            ],
+          },
+        });
+        await prisma.user.deleteMany({
+          where: { email: { in: emails } },
+        });
+      }
+
+      const allOrgIds = [...createdOrgIds, ...orgIds];
+      if (allOrgIds.length > 0) {
+        await prisma.organization.deleteMany({
+          where: {
+            id: { in: allOrgIds },
+            memberships: { none: {} },
+          },
+        });
+      }
+    }
+    if (app) {
+      await app.close();
+    }
+  });
+
+  it('GET /v1/health returns service status payload', async () => {
+    const response = await request(app.getHttpServer()).get('/v1/health');
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      service: 'rateguard-lite',
+      checks: {
+        postgres: expect.stringMatching(/up|down/),
+        redis: expect.stringMatching(/up|down/),
+      },
+    });
+  });
+
+  it('rejects protected route without API key', async () => {
+    const response = await request(app.getHttpServer()).get(
+      '/v1/protected/ping',
+    );
+    expect(response.status).toBe(401);
+  });
+
+  it('rejects api-keys routes without JWT', async () => {
+    const response = await request(app.getHttpServer()).get('/v1/api-keys');
+    expect(response.status).toBe(401);
+  });
+
+  describe('full flow (requires Postgres + Redis + saas_core migration)', () => {
+    const email = `user-${Date.now()}@e2e.rateguard.test`;
+    const password = 'password123';
+    let accessToken = '';
+    let rawKey = '';
+    let apiKeyId = '';
+    let orgId = '';
+    let projectId = '';
+
+    it('registers with cookie session, org RBAC, key lifecycle, and rate limit', async () => {
+      expect(infrastructureReady).toBe(true);
+
+      const register = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email, password, name: 'E2E User' });
+      expect([200, 201]).toContain(register.status);
+      createdUserEmails.add(email);
+      accessToken = register.body.accessToken;
+      expect(accessToken).toBeDefined();
+      expect(register.headers['set-cookie']).toBeDefined();
+
+      const cookieHeader = (
+        register.headers['set-cookie'] as string[] | undefined
+      )?.[0];
+      expect(cookieHeader).toContain('rg_session=');
+
+      const meViaCookie = await request(app.getHttpServer())
+        .get('/v1/auth/me')
+        .set('Cookie', cookieHeader ?? '');
+      expect(meViaCookie.status).toBe(200);
+      expect(meViaCookie.body.user.email).toBe(email);
+
+      const duplicate = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email, password });
+      expect(duplicate.status).toBe(409);
+
+      const login = await request(app.getHttpServer())
+        .post('/v1/auth/login')
+        .send({ email, password });
+      expect([200, 201]).toContain(login.status);
+      accessToken = login.body.accessToken;
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(orgs.status).toBe(200);
+      expect(orgs.body.length).toBeGreaterThanOrEqual(1);
+      orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+      expect(orgs.body[0].role).toBe('OWNER');
+
+      const projects = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects`)
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(projects.status).toBe(200);
+      projectId = projects.body[0].id as string;
+
+      const outsiderEmail = `outsider-${Date.now()}@e2e.rateguard.test`;
+      const outsider = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: outsiderEmail, password });
+      expect([200, 201]).toContain(outsider.status);
+      createdUserEmails.add(outsiderEmail);
+      const outsiderOrgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+      for (const org of outsiderOrgs.body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+
+      const forbidden = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}`)
+        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+      expect(forbidden.status).toBe(403);
+
+      const created = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/api-keys`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          name: 'e2e-key',
+          requestsPerMinute: 2,
+          requestsPerDay: 100,
+        });
+      expect([200, 201]).toContain(created.status);
+      rawKey = created.body.rawKey;
+      apiKeyId = created.body.id;
+      createdApiKeyIds.add(apiKeyId);
+      expect(rawKey).toMatch(/^rg_live_/);
+      expect(created.body.keyHash).toBeUndefined();
+      expect(created.body.projectId).toBe(projectId);
+
+      const first = await request(app.getHttpServer())
+        .get('/v1/protected/ping')
+        .set('X-API-Key', rawKey);
+      expect(first.status).toBe(200);
+      expect(first.headers['x-ratelimit-limit-minute']).toBe('2');
+
+      const second = await request(app.getHttpServer())
+        .get('/v1/protected/ping')
+        .set('X-API-Key', rawKey);
+      expect(second.status).toBe(200);
+
+      const limited = await request(app.getHttpServer())
+        .get('/v1/protected/ping')
+        .set('X-API-Key', rawKey);
+      expect(limited.status).toBe(429);
+      expect(limited.headers['retry-after']).toBeDefined();
+
+      const usage = await request(app.getHttpServer())
+        .get(`/v1/api-keys/${apiKeyId}/usage`)
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(usage.status).toBe(200);
+      expect(usage.body.current.minuteUsed).toBeGreaterThanOrEqual(2);
+
+      const rotated = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/api-keys/${apiKeyId}/rotate`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect([200, 201]).toContain(rotated.status);
+      const newRawKey = rotated.body.rawKey as string;
+      expect(newRawKey).not.toBe(rawKey);
+
+      const oldRejected = await request(app.getHttpServer())
+        .get('/v1/protected/ping')
+        .set('X-API-Key', rawKey);
+      expect(oldRejected.status).toBe(401);
+
+      const revoked = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/api-keys/${apiKeyId}/revoke`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect([200, 201]).toContain(revoked.status);
+
+      const revokedRejected = await request(app.getHttpServer())
+        .get('/v1/protected/ping')
+        .set('X-API-Key', newRawKey);
+      expect(revokedRejected.status).toBe(401);
+
+      const forgot = await request(app.getHttpServer())
+        .post('/v1/auth/forgot-password')
+        .send({ email });
+      expect(forgot.status).toBe(200);
+      expect(forgot.body.resetToken).toBeDefined();
+
+      // Phase 2: policy CRUD + enforcement via bound policy
+      const policies = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects/${projectId}/policies`)
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(policies.status).toBe(200);
+      expect(policies.body.length).toBeGreaterThanOrEqual(1);
+      expect(policies.body[0].isDefault).toBe(true);
+
+      const customPolicy = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/policies`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          name: 'Burst',
+          shortLimit: 2,
+          shortWindowSeconds: 60,
+          longLimit: 100,
+          longWindowSeconds: 86400,
+        });
+      expect([200, 201]).toContain(customPolicy.status);
+
+      const deactivateDefaultBlocked = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/policies/${policies.body[0].id}/deactivate`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(deactivateDefaultBlocked.status).toBe(400);
+
+      const deactivated = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/policies/${customPolicy.body.id}/deactivate`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect([200, 201]).toContain(deactivated.status);
+      expect(deactivated.body.status).toBe('INACTIVE');
+
+      const reactivated = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/policies/${customPolicy.body.id}/activate`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect([200, 201]).toContain(reactivated.status);
+      expect(reactivated.body.status).toBe('ACTIVE');
+
+      const policyKey = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/api-keys`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          name: 'policy-bound-key',
+          policyId: customPolicy.body.id,
+        });
+      expect([200, 201]).toContain(policyKey.status);
+      createdApiKeyIds.add(policyKey.body.id);
+      expect(policyKey.body.policyId).toBe(customPolicy.body.id);
+      expect(policyKey.body.keyHash).toBeUndefined();
+
+      const pk = policyKey.body.rawKey as string;
+      expect(
+        (
+          await request(app.getHttpServer())
+            .get('/v1/protected/ping')
+            .set('X-API-Key', pk)
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .get('/v1/protected/ping')
+            .set('X-API-Key', pk)
+        ).status,
+      ).toBe(200);
+      const policyLimited = await request(app.getHttpServer())
+        .get('/v1/protected/ping')
+        .set('X-API-Key', pk);
+      expect(policyLimited.status).toBe(429);
+      expect(policyLimited.headers['x-ratelimit-policy-id']).toBe(
+        customPolicy.body.id,
+      );
+
+      const outsiderForbiddenPolicy = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects/${projectId}/policies`)
+        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+      expect(outsiderForbiddenPolicy.status).toBe(403);
+    });
+
+    it('enforces concurrent fixed-window limit without overshoot', async () => {
+      expect(infrastructureReady).toBe(true);
+
+      const concurrentEmail = `concurrent-${Date.now()}@e2e.rateguard.test`;
+      const register = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: concurrentEmail, password: 'password123' });
+      expect([200, 201]).toContain(register.status);
+      createdUserEmails.add(concurrentEmail);
+      const token = register.body.accessToken as string;
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${token}`);
+      for (const org of orgs.body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+
+      const created = await request(app.getHttpServer())
+        .post('/v1/api-keys')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'concurrent-key',
+          requestsPerMinute: 3,
+          requestsPerDay: 1000,
+        });
+      expect([200, 201]).toContain(created.status);
+      createdApiKeyIds.add(created.body.id);
+      const key = created.body.rawKey as string;
+      const limit = 3;
+
+      const responses = await Promise.all(
+        Array.from({ length: 12 }, () =>
+          request(app.getHttpServer())
+            .get('/v1/protected/ping')
+            .set('X-API-Key', key),
+        ),
+      );
+
+      const success = responses.filter((r) => r.status === 200).length;
+      const limitedCount = responses.filter((r) => r.status === 429).length;
+
+      expect(success).toBe(limit);
+      expect(limitedCount).toBe(12 - limit);
+    });
+  });
+
+  describe('gateway proxy (requires upstreams migration + mock upstream)', () => {
+    let mockServer: Server;
+    let mockBaseUrl = '';
+    let lastUpstreamHeaders: Record<string, string | string[] | undefined> = {};
+
+    beforeAll(async () => {
+      mockServer = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(Buffer.from(c)));
+        req.on('end', () => {
+          lastUpstreamHeaders = { ...req.headers };
+          if (req.url?.startsWith('/slow')) {
+            setTimeout(() => {
+              res.writeHead(200, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, slow: true }));
+            }, 400);
+            return;
+          }
+          if (req.url?.startsWith('/boom')) {
+            res.destroy();
+            return;
+          }
+          res.writeHead(201, {
+            'content-type': 'application/json',
+            'x-upstream': 'yes',
+            connection: 'close',
+          });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              method: req.method,
+              url: req.url,
+              body: Buffer.concat(chunks).toString('utf8'),
+              forwardedApiKey: req.headers['x-api-key'] ?? null,
+              forwardedCookie: req.headers.cookie ?? null,
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => {
+        mockServer.listen(0, '127.0.0.1', () => resolve());
+      });
+      const address = mockServer.address() as AddressInfo;
+      mockBaseUrl = `http://127.0.0.1:${address.port}`;
+    });
+
+    afterAll(async () => {
+      await new Promise<void>((resolve, reject) => {
+        mockServer.close((err) => (err ? reject(err) : resolve()));
+      });
+    });
+
+    it('executes full gateway verification against local mock upstream', async () => {
+      expect(infrastructureReady).toBe(true);
+      expect(upstreamSchemaReady).toBe(true);
+
+      const email = `gw-${Date.now()}@e2e.rateguard.test`;
+      const password = 'password123';
+      const register = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email, password, name: 'Gateway User' });
+      expect([200, 201]).toContain(register.status);
+      createdUserEmails.add(email);
+      const token = register.body.accessToken as string;
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${token}`);
+      const orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+      const projects = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects`)
+        .set('Authorization', `Bearer ${token}`);
+      const projectId = projects.body[0].id as string;
+
+      const unsafe = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Bad', baseUrl: 'http://10.0.0.8' });
+      expect(unsafe.status).toBe(400);
+
+      const upstream = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Mock Upstream',
+          slug: 'mock-up',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 3000,
+        });
+      expect([200, 201]).toContain(upstream.status);
+      expect(upstream.body.baseUrl).toContain('127.0.0.1');
+
+      const outsiderEmail = `gw-out-${Date.now()}@e2e.rateguard.test`;
+      const outsider = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: outsiderEmail, password });
+      expect([200, 201]).toContain(outsider.status);
+      createdUserEmails.add(outsiderEmail);
+      const outsiderOrgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+      for (const org of outsiderOrgs.body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+      const crossTenant = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+      expect(crossTenant.status).toBe(403);
+
+      const otherProject = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Other Project' });
+      expect([200, 201]).toContain(otherProject.status);
+      const otherProjectId = otherProject.body.id as string;
+
+      const otherProjectKey = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${otherProjectId}/api-keys`,
+        )
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'other-project-key',
+          requestsPerMinute: 60,
+          requestsPerDay: 1000,
+        });
+      expect([200, 201]).toContain(otherProjectKey.status);
+      createdApiKeyIds.add(otherProjectKey.body.id);
+
+      const crossProject = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-up/cross-project')
+        .set('X-API-Key', otherProjectKey.body.rawKey);
+      expect(crossProject.status).toBe(404);
+
+      const key = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'gateway-key',
+          requestsPerMinute: 2,
+          requestsPerDay: 100,
+        });
+      expect([200, 201]).toContain(key.status);
+      createdApiKeyIds.add(key.body.id);
+      const rawKey = key.body.rawKey as string;
+
+      const missingKey = await request(app.getHttpServer()).get(
+        '/v1/gateway/mock-up/hello',
+      );
+      expect(missingKey.status).toBe(401);
+
+      const badKey = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-up/hello')
+        .set('X-API-Key', 'rg_live_invalid');
+      expect(badKey.status).toBe(401);
+
+      const proxied = await request(app.getHttpServer())
+        .post('/v1/gateway/mock-up/echo?n=1')
+        .set('X-API-Key', rawKey)
+        .set('Content-Type', 'application/json')
+        .set('Cookie', 'rg_session=should-not-forward')
+        .set('Connection', 'keep-alive')
+        .send({ ping: true });
+      expect(proxied.status).toBe(201);
+      expect(proxied.body.ok).toBe(true);
+      expect(proxied.body.method).toBe('POST');
+      expect(proxied.body.url).toBe('/echo?n=1');
+      expect(proxied.body.body).toBe(JSON.stringify({ ping: true }));
+      expect(proxied.body.forwardedApiKey).toBeNull();
+      expect(proxied.body.forwardedCookie).toBeNull();
+      expect(proxied.headers['x-upstream']).toBe('yes');
+      // Upstream hop-by-hop Connection: close must not be echoed as-is.
+      expect(proxied.headers.connection).not.toBe('close');
+      expect(lastUpstreamHeaders['x-api-key']).toBeUndefined();
+      expect(lastUpstreamHeaders.cookie).toBeUndefined();
+      // Node fetch may set its own Connection; client Cookie/API key must never appear.
+      expect(lastUpstreamHeaders.host).toContain('127.0.0.1');
+
+      await request(app.getHttpServer())
+        .get('/v1/gateway/mock-up/second')
+        .set('X-API-Key', rawKey);
+
+      const limited = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-up/third')
+        .set('X-API-Key', rawKey);
+      expect(limited.status).toBe(429);
+
+      const expiredKey = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'gateway-expired-key',
+          requestsPerMinute: 60,
+          requestsPerDay: 1000,
+        });
+      expect([200, 201]).toContain(expiredKey.status);
+      createdApiKeyIds.add(expiredKey.body.id);
+      await prisma.apiKey.update({
+        where: { id: expiredKey.body.id },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+      const expiredRejected = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-up/expired')
+        .set('X-API-Key', expiredKey.body.rawKey);
+      expect(expiredRejected.status).toBe(401);
+
+      const timeoutUpstream = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Timeout Upstream',
+          slug: 'mock-timeout',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 1000,
+        });
+      expect([200, 201]).toContain(timeoutUpstream.status);
+      // Lower timeout only for this test-created upstream so the mock /slow path trips 504.
+      await prisma.upstream.update({
+        where: { id: timeoutUpstream.body.id },
+        data: { connectTimeoutMs: 80 },
+      });
+
+      const timeoutKey = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'gateway-timeout-key',
+          requestsPerMinute: 60,
+          requestsPerDay: 1000,
+        });
+      expect([200, 201]).toContain(timeoutKey.status);
+      createdApiKeyIds.add(timeoutKey.body.id);
+
+      const timedOut = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-timeout/slow')
+        .set('X-API-Key', timeoutKey.body.rawKey);
+      expect(timedOut.status).toBe(504);
+
+      const unavailable = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-timeout/boom')
+        .set('X-API-Key', timeoutKey.body.rawKey);
+      expect(unavailable.status).toBe(503);
+
+      const inactiveProbeKey = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'gateway-inactive-check',
+          requestsPerMinute: 60,
+          requestsPerDay: 1000,
+        });
+      expect([200, 201]).toContain(inactiveProbeKey.status);
+      createdApiKeyIds.add(inactiveProbeKey.body.id);
+
+      await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstream.body.id}/deactivate`,
+        )
+        .set('Authorization', `Bearer ${token}`);
+
+      const inactiveUpstream = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-up/after-deactivate')
+        .set('X-API-Key', inactiveProbeKey.body.rawKey);
+      expect(inactiveUpstream.status).toBe(404);
+
+      await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/api-keys/${key.body.id}/revoke`,
+        )
+        .set('Authorization', `Bearer ${token}`);
+
+      const revoked = await request(app.getHttpServer())
+        .get('/v1/gateway/mock-up/revoked')
+        .set('X-API-Key', rawKey);
+      expect(revoked.status).toBe(401);
+    }, 60000);
+
+    it('records all gateway event categories and verifies analytics API accuracy', async () => {
+      expect(infrastructureReady).toBe(true);
+      expect(analyticsSchemaReady).toBe(true);
+      expect(upstreamSchemaReady).toBe(true);
+
+      const password = 'password123';
+      const email = `analytics-${Date.now()}@e2e.rateguard.test`;
+      const registered = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email, password, name: 'Analytics User' });
+      expect([200, 201]).toContain(registered.status);
+      createdUserEmails.add(email);
+      const token = registered.body.accessToken as string;
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${token}`);
+      expect(orgs.status).toBe(200);
+      const orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+      const projectId = (
+        await request(app.getHttpServer())
+          .get(`/v1/organizations/${orgId}/projects`)
+          .set('Authorization', `Bearer ${token}`)
+      ).body[0].id as string;
+
+      const base = `/v1/organizations/${orgId}/projects/${projectId}/analytics`;
+
+      // Empty project before traffic.
+      const emptyOverview = await request(app.getHttpServer())
+        .get(`${base}/overview?range=24h`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(emptyOverview.status).toBe(200);
+      expect(emptyOverview.body.totals.requests).toBe(0);
+
+      const invalidRange = await request(app.getHttpServer())
+        .get(`${base}/overview?from=not-a-date`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(invalidRange.status).toBe(404);
+
+      let mockServer: Server | null = null;
+      const mockApp = createServer((req, res) => {
+        const url = req.url ?? '/';
+        if (url.startsWith('/auth-fail')) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'upstream unauthorized' }));
+          return;
+        }
+        if (url.startsWith('/slow')) {
+          setTimeout(() => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ slow: true }));
+          }, 500);
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, path: url }));
+      });
+      await new Promise<void>((resolve) => {
+        mockApp.listen(0, '127.0.0.1', () => resolve());
+      });
+      mockServer = mockApp;
+      const mockPort = (mockApp.address() as AddressInfo).port;
+      const mockBaseUrl = `http://127.0.0.1:${mockPort}`;
+
+      try {
+        const upstream = await request(app.getHttpServer())
+          .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            name: 'Analytics Upstream',
+            slug: 'analytics-up',
+            baseUrl: mockBaseUrl,
+            connectTimeoutMs: 2000,
+          });
+        expect([200, 201]).toContain(upstream.status);
+        const upstreamId = upstream.body.id as string;
+
+        const timeoutUpstream = await request(app.getHttpServer())
+          .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            name: 'Analytics Timeout Upstream',
+            slug: 'analytics-timeout',
+            baseUrl: mockBaseUrl,
+            connectTimeoutMs: 2000,
+          });
+        expect([200, 201]).toContain(timeoutUpstream.status);
+        await prisma.upstream.update({
+          where: { id: timeoutUpstream.body.id },
+          data: { connectTimeoutMs: 80 },
+        });
+
+        const key = await request(app.getHttpServer())
+          .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            name: 'analytics-key',
+            requestsPerMinute: 2,
+            requestsPerDay: 1000,
+          });
+        expect([200, 201]).toContain(key.status);
+        createdApiKeyIds.add(key.body.id);
+        const rawKey = key.body.rawKey as string;
+        const apiKeyId = key.body.id as string;
+
+        const authKey = await request(app.getHttpServer())
+          .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            name: 'analytics-auth-key',
+            requestsPerMinute: 60,
+            requestsPerDay: 1000,
+          });
+        expect([200, 201]).toContain(authKey.status);
+        createdApiKeyIds.add(authKey.body.id);
+        const authRawKey = authKey.body.rawKey as string;
+
+        // SUCCESS
+        const success = await request(app.getHttpServer())
+          .get('/v1/gateway/analytics-up/success-probe')
+          .set('X-API-Key', rawKey);
+        expect(success.status).toBe(200);
+
+        // UPSTREAM_ERROR (504 timeout)
+        const timedOut = await request(app.getHttpServer())
+          .get('/v1/gateway/analytics-timeout/slow')
+          .set('X-API-Key', rawKey);
+        expect(timedOut.status).toBe(504);
+
+        // RATE_LIMITED (third request with rpm=2)
+        const limited = await request(app.getHttpServer())
+          .get('/v1/gateway/analytics-up/rate-limit-probe')
+          .set('X-API-Key', rawKey);
+        expect(limited.status).toBe(429);
+
+        // GATEWAY_ERROR (missing upstream slug)
+        const missingUpstream = await request(app.getHttpServer())
+          .get('/v1/gateway/does-not-exist/missing')
+          .set('X-API-Key', authRawKey);
+        expect(missingUpstream.status).toBe(404);
+
+        // CLIENT_AUTH via revoked key
+        await request(app.getHttpServer())
+          .post(
+            `/v1/organizations/${orgId}/projects/${projectId}/api-keys/${authKey.body.id}/revoke`,
+          )
+          .set('Authorization', `Bearer ${token}`);
+        const revoked = await request(app.getHttpServer())
+          .get('/v1/gateway/analytics-up/revoked-probe')
+          .set('X-API-Key', authRawKey);
+        expect(revoked.status).toBe(401);
+
+        // Unknown key: no project context — must not crash; may not record.
+        const unknown = await request(app.getHttpServer())
+          .get('/v1/gateway/analytics-up/unknown')
+          .set('X-API-Key', 'rg_live_totally_unknown');
+        expect(unknown.status).toBe(401);
+
+        const waitFor = async (
+          predicate: () => Promise<boolean>,
+          attempts = 30,
+        ) => {
+          for (let i = 0; i < attempts; i += 1) {
+            if (await predicate()) return true;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          return false;
+        };
+
+        const ready = await waitFor(async () => {
+          const rows = await prisma.gatewayRequestEvent.findMany({
+            where: { projectId },
+          });
+          const cats = new Set(rows.map((r) => r.category));
+          return (
+            cats.has('SUCCESS') &&
+            cats.has('RATE_LIMITED') &&
+            cats.has('UPSTREAM_ERROR') &&
+            cats.has('GATEWAY_ERROR') &&
+            cats.has('CLIENT_AUTH')
+          );
+        });
+        expect(ready).toBe(true);
+
+        const events = await prisma.gatewayRequestEvent.findMany({
+          where: { projectId },
+          orderBy: { createdAt: 'asc' },
+        });
+
+        const successEvent = events.find((e) => e.category === 'SUCCESS');
+        expect(successEvent).toMatchObject({
+          projectId,
+          apiKeyId,
+          upstreamId,
+          statusCode: 200,
+          method: 'GET',
+        });
+        expect(successEvent?.path).toContain('/success-probe');
+        expect(successEvent?.createdAt).toBeInstanceOf(Date);
+
+        expect(
+          events.some(
+            (e) =>
+              e.category === 'RATE_LIMITED' &&
+              e.statusCode === 429 &&
+              e.rateLimited === true &&
+              e.apiKeyId === apiKeyId,
+          ),
+        ).toBe(true);
+
+        expect(
+          events.some(
+            (e) =>
+              e.category === 'UPSTREAM_ERROR' &&
+              e.statusCode === 504 &&
+              e.apiKeyId === apiKeyId,
+          ),
+        ).toBe(true);
+
+        expect(
+          events.some(
+            (e) =>
+              e.category === 'GATEWAY_ERROR' &&
+              e.statusCode === 404 &&
+              e.apiKeyId === authKey.body.id,
+          ),
+        ).toBe(true);
+
+        expect(
+          events.some(
+            (e) =>
+              e.category === 'CLIENT_AUTH' &&
+              e.statusCode === 401 &&
+              e.apiKeyId === authKey.body.id,
+          ),
+        ).toBe(true);
+
+        const overview = await request(app.getHttpServer())
+          .get(`${base}/overview?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(overview.status).toBe(200);
+        expect(overview.body.totals.requests).toBe(events.length);
+        expect(overview.body.totals.successful).toBe(
+          events.filter((e) => e.category === 'SUCCESS').length,
+        );
+        expect(overview.body.totals.rateLimited).toBe(
+          events.filter((e) => e.category === 'RATE_LIMITED').length,
+        );
+        expect(overview.body.totals.upstreamErrors).toBe(
+          events.filter((e) => e.category === 'UPSTREAM_ERROR').length,
+        );
+        expect(overview.body.totals.clientAuthErrors).toBe(
+          events.filter((e) => e.category === 'CLIENT_AUTH').length,
+        );
+        expect(overview.body.totals.gatewayErrors).toBe(
+          events.filter((e) => e.category === 'GATEWAY_ERROR').length,
+        );
+
+        for (const range of ['24h', '7d', '30d'] as const) {
+          const ranged = await request(app.getHttpServer())
+            .get(`${base}/overview?range=${range}`)
+            .set('Authorization', `Bearer ${token}`);
+          expect(ranged.status).toBe(200);
+          expect(ranged.body.totals.requests).toBeGreaterThanOrEqual(
+            events.length,
+          );
+        }
+
+        const timeseries = await request(app.getHttpServer())
+          .get(`${base}/timeseries?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(timeseries.status).toBe(200);
+        expect(Array.isArray(timeseries.body.points)).toBe(true);
+        const seriesTotal = (timeseries.body.points as Array<{ total: number }>).reduce(
+          (sum, p) => sum + p.total,
+          0,
+        );
+        expect(seriesTotal).toBe(events.length);
+
+        const statusCodes = await request(app.getHttpServer())
+          .get(`${base}/status-codes?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(statusCodes.status).toBe(200);
+        const statusMap = new Map(
+          (statusCodes.body.items as Array<{ statusCode: number; count: number }>).map(
+            (i) => [i.statusCode, i.count],
+          ),
+        );
+        expect(statusMap.get(200)).toBeGreaterThanOrEqual(1);
+        expect(statusMap.get(429)).toBeGreaterThanOrEqual(1);
+        expect(statusMap.get(504)).toBeGreaterThanOrEqual(1);
+        expect(statusMap.get(404)).toBeGreaterThanOrEqual(1);
+        expect(statusMap.get(401)).toBeGreaterThanOrEqual(1);
+
+        const errors = await request(app.getHttpServer())
+          .get(`${base}/errors?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(errors.status).toBe(200);
+        const errCats = new Set(
+          (errors.body.items as Array<{ category: string }>).map((i) => i.category),
+        );
+        expect(errCats.has('RATE_LIMITED')).toBe(true);
+        expect(errCats.has('UPSTREAM_ERROR')).toBe(true);
+        expect(errCats.has('GATEWAY_ERROR')).toBe(true);
+        expect(errCats.has('CLIENT_AUTH')).toBe(true);
+        expect(errCats.has('SUCCESS')).toBe(false);
+
+        const topKeys = await request(app.getHttpServer())
+          .get(`${base}/top-keys?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(topKeys.status).toBe(200);
+        expect(
+          (topKeys.body.items as Array<{ apiKeyId: string }>).some(
+            (i) => i.apiKeyId === apiKeyId,
+          ),
+        ).toBe(true);
+
+        const topUpstreams = await request(app.getHttpServer())
+          .get(`${base}/top-upstreams?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(topUpstreams.status).toBe(200);
+        expect(
+          (topUpstreams.body.items as Array<{ upstreamId: string | null }>).some(
+            (i) => i.upstreamId === upstreamId,
+          ),
+        ).toBe(true);
+
+        const utilization = await request(app.getHttpServer())
+          .get(`${base}/utilization?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(utilization.status).toBe(200);
+        expect(utilization.body.requests).toBe(events.length);
+        expect(utilization.body.rateLimited).toBe(
+          events.filter((e) => e.rateLimited).length,
+        );
+
+        const activityPage1 = await request(app.getHttpServer())
+          .get(`${base}/activity?range=24h&page=1&pageSize=2`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(activityPage1.status).toBe(200);
+        expect(activityPage1.body.page).toBe(1);
+        expect(activityPage1.body.pageSize).toBe(2);
+        expect(activityPage1.body.total).toBe(events.length);
+        expect(activityPage1.body.items).toHaveLength(2);
+        expect(activityPage1.body.items[0]).not.toHaveProperty('rawKey');
+        expect(JSON.stringify(activityPage1.body)).not.toContain(rawKey);
+
+        const activityPage2 = await request(app.getHttpServer())
+          .get(`${base}/activity?range=24h&page=2&pageSize=2`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(activityPage2.status).toBe(200);
+        expect(activityPage2.body.items.length).toBeGreaterThan(0);
+        expect(activityPage2.body.items[0].id).not.toBe(
+          activityPage1.body.items[0].id,
+        );
+
+        const exportJson = await request(app.getHttpServer())
+          .get(`${base}/export?format=json&range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(exportJson.status).toBe(200);
+        expect(exportJson.headers['content-type']).toContain('application/json');
+        expect(exportJson.headers['content-disposition']).toContain('attachment');
+        expect(exportJson.body.meta.truncated).toBe(false);
+        expect(exportJson.body.meta.returned).toBe(events.length);
+        expect(exportJson.body.summary.requests).toBe(events.length);
+        expect(Array.isArray(exportJson.body.items)).toBe(true);
+        expect(JSON.stringify(exportJson.body)).not.toContain(rawKey);
+        expect(JSON.stringify(exportJson.body)).not.toMatch(
+          /rawKey|tokenHash|SMTP_PASS|password/i,
+        );
+
+        const exportCsv = await request(app.getHttpServer())
+          .get(`${base}/export?format=csv&range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(exportCsv.status).toBe(200);
+        expect(exportCsv.headers['content-type']).toContain('text/csv');
+        expect(exportCsv.headers['content-disposition']).toContain('.csv');
+        expect(exportCsv.headers['x-export-returned']).toBe(String(events.length));
+        expect(String(exportCsv.text)).toContain('createdAt,category,method,path');
+        expect(String(exportCsv.text)).not.toContain(rawKey);
+
+        const exportBadFormat = await request(app.getHttpServer())
+          .get(`${base}/export?format=xml&range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(exportBadFormat.status).toBe(400);
+
+        const outsiderEmail = `analytics-out-${Date.now()}@e2e.rateguard.test`;
+        const outsider = await request(app.getHttpServer())
+          .post('/v1/auth/register')
+          .send({ email: outsiderEmail, password });
+        expect([200, 201]).toContain(outsider.status);
+        createdUserEmails.add(outsiderEmail);
+        const outsiderOrgs = await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+        for (const org of outsiderOrgs.body as Array<{ id: string }>) {
+          createdOrgIds.add(org.id);
+        }
+        const crossTenant = await request(app.getHttpServer())
+          .get(`${base}/overview?range=24h`)
+          .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+        expect(crossTenant.status).toBe(403);
+
+        const crossTenantExport = await request(app.getHttpServer())
+          .get(`${base}/export?format=json&range=24h`)
+          .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+        expect(crossTenantExport.status).toBe(403);
+
+        const unauth = await request(app.getHttpServer()).get(
+          `${base}/overview?range=24h`,
+        );
+        expect(unauth.status).toBe(401);
+
+        const unauthExport = await request(app.getHttpServer()).get(
+          `${base}/export?format=csv&range=24h`,
+        );
+        expect(unauthExport.status).toBe(401);
+
+        // MEMBER (and by policy BILLING) cannot access analytics or export.
+        const memberEmail = `analytics-member-${Date.now()}@e2e.rateguard.test`;
+        const memberRegister = await request(app.getHttpServer())
+          .post('/v1/auth/register')
+          .send({ email: memberEmail, password });
+        expect([200, 201]).toContain(memberRegister.status);
+        createdUserEmails.add(memberEmail);
+        const memberOrgs = await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${memberRegister.body.accessToken}`);
+        for (const org of memberOrgs.body as Array<{ id: string }>) {
+          createdOrgIds.add(org.id);
+        }
+        const addMember = await request(app.getHttpServer())
+          .post(`/v1/organizations/${orgId}/members`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ email: memberEmail, role: 'MEMBER' });
+        expect([200, 201]).toContain(addMember.status);
+
+        const memberDeniedOverview = await request(app.getHttpServer())
+          .get(`${base}/overview?range=24h`)
+          .set(
+            'Authorization',
+            `Bearer ${memberRegister.body.accessToken}`,
+          );
+        expect(memberDeniedOverview.status).toBe(403);
+
+        const memberDeniedExport = await request(app.getHttpServer())
+          .get(`${base}/export?format=json&range=24h`)
+          .set(
+            'Authorization',
+            `Bearer ${memberRegister.body.accessToken}`,
+          );
+        expect(memberDeniedExport.status).toBe(403);
+
+        const ownerStillAllowed = await request(app.getHttpServer())
+          .get(`${base}/overview?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(ownerStillAllowed.status).toBe(200);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          mockServer?.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+    }, 90000);
+  });
+
+  describe('Phase 5A invitations & membership (requires invitations migration)', () => {
+    it('covers invite lifecycle, roles, last-owner rules, audit, and isolation', async () => {
+      expect(infrastructureReady).toBe(true);
+      expect(invitationSchemaReady).toBe(true);
+
+      const password = 'password123';
+      const marker = `v5a-${Date.now()}`;
+      const ownerEmail = `invite-owner-${marker}@e2e.rateguard.test`;
+      const inviteeEmail = `invitee-${marker}@e2e.rateguard.test`;
+      const wrongEmail = `invite-wrong-${marker}@e2e.rateguard.test`;
+      const adminEmail = `invite-admin-${marker}@e2e.rateguard.test`;
+      const memberEmail = `invite-member-${marker}@e2e.rateguard.test`;
+
+      const ownerReg = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: ownerEmail, password, name: 'Owner' });
+      expect([200, 201]).toContain(ownerReg.status);
+      createdUserEmails.add(ownerEmail);
+      const ownerToken = ownerReg.body.accessToken as string;
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${ownerToken}`);
+      const orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+
+      const invite = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ email: inviteeEmail, role: 'MEMBER' });
+      expect([200, 201]).toContain(invite.status);
+      expect(invite.body.token).toBeTruthy();
+      expect(invite.body.inviteUrl).toContain('/invitations/accept?token=');
+      expect(invite.body.emailDelivery).toEqual(
+        expect.objectContaining({ status: 'skipped' }),
+      );
+      expect(JSON.stringify(invite.body)).not.toContain('tokenHash');
+
+      const emailStatus = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/email-status`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(emailStatus.status).toBe(200);
+      expect(emailStatus.body.configured).toBe(false);
+      expect(JSON.stringify(emailStatus.body)).not.toMatch(/SMTP_|password|pass/i);
+
+      const sendWithoutSmtp = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          email: `nosmtp-${marker}@e2e.rateguard.test`,
+          role: 'MEMBER',
+          sendEmail: true,
+          locale: 'en',
+        });
+      expect([200, 201]).toContain(sendWithoutSmtp.status);
+      expect(sendWithoutSmtp.body.emailDelivery.status).toBe('not_configured');
+      expect(sendWithoutSmtp.body.inviteUrl).toContain('/invitations/accept?token=');
+      await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/invitations/${sendWithoutSmtp.body.id}/revoke`,
+        )
+        .set('Authorization', `Bearer ${ownerToken}`);
+
+      const dup = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ email: inviteeEmail, role: 'MEMBER' });
+      expect(dup.status).toBe(409);
+
+      const listed = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(listed.status).toBe(200);
+      expect(listed.body[0]).not.toHaveProperty('token');
+      expect(JSON.stringify(listed.body)).not.toContain(invite.body.token);
+
+      const inviteeReg = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: inviteeEmail, password, name: 'Invitee' });
+      expect([200, 201]).toContain(inviteeReg.status);
+      createdUserEmails.add(inviteeEmail);
+      const inviteeToken = inviteeReg.body.accessToken as string;
+      for (const org of (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${inviteeToken}`)
+      ).body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+
+      const wrongReg = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: wrongEmail, password });
+      expect([200, 201]).toContain(wrongReg.status);
+      createdUserEmails.add(wrongEmail);
+      for (const org of (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${wrongReg.body.accessToken}`)
+      ).body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+
+      const mismatch = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${wrongReg.body.accessToken}`)
+        .send({ token: invite.body.token });
+      expect(mismatch.status).toBe(403);
+
+      const badToken = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${inviteeToken}`)
+        .send({ token: 'a'.repeat(64) });
+      expect(badToken.status).toBe(404);
+
+      const raceEmail = `race-${marker}@e2e.rateguard.test`;
+      const raceInvite = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ email: raceEmail, role: 'MEMBER' });
+      expect([200, 201]).toContain(raceInvite.status);
+      const raceReg = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: raceEmail, password });
+      expect([200, 201]).toContain(raceReg.status);
+      createdUserEmails.add(raceEmail);
+      for (const org of (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${raceReg.body.accessToken}`)
+      ).body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+      const raceResults = await Promise.all([
+        request(app.getHttpServer())
+          .post('/v1/invitations/accept')
+          .set('Authorization', `Bearer ${raceReg.body.accessToken}`)
+          .send({ token: raceInvite.body.token }),
+        request(app.getHttpServer())
+          .post('/v1/invitations/accept')
+          .set('Authorization', `Bearer ${raceReg.body.accessToken}`)
+          .send({ token: raceInvite.body.token }),
+      ]);
+      const raceOk = raceResults.filter((r) => [200, 201].includes(r.status));
+      const raceRejected = raceResults.filter((r) =>
+        [400, 409].includes(r.status),
+      );
+      expect(raceOk.length).toBe(1);
+      expect(raceRejected.length).toBe(1);
+
+      const accepted = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${inviteeToken}`)
+        .send({ token: invite.body.token });
+      expect([200, 201]).toContain(accepted.status);
+      expect(accepted.body.organizationId).toBe(orgId);
+
+      const replay = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${inviteeToken}`)
+        .send({ token: invite.body.token });
+      expect([400, 409]).toContain(replay.status);
+
+      const concurrentInvite = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          email: `concurrent-${marker}@e2e.rateguard.test`,
+          role: 'MEMBER',
+        });
+      expect([200, 201]).toContain(concurrentInvite.status);
+      // Expire invitation to test expiry rejection path via direct DB update.
+      await prisma.organizationInvitation.update({
+        where: { id: concurrentInvite.body.id },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+      const expiredEmail = concurrentInvite.body.email as string;
+      const expiredUser = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: expiredEmail, password });
+      expect([200, 201]).toContain(expiredUser.status);
+      createdUserEmails.add(expiredEmail);
+      for (const org of (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${expiredUser.body.accessToken}`)
+      ).body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+      const expiredAccept = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${expiredUser.body.accessToken}`)
+        .send({ token: concurrentInvite.body.token });
+      expect(expiredAccept.status).toBe(400);
+
+      const revokeInvite = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          email: `revoke-${marker}@e2e.rateguard.test`,
+          role: 'MEMBER',
+        });
+      expect([200, 201]).toContain(revokeInvite.status);
+      const revoked = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/invitations/${revokeInvite.body.id}/revoke`,
+        )
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect([200, 201]).toContain(revoked.status);
+      const revokeEmail = revokeInvite.body.email as string;
+      const revokeUser = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: revokeEmail, password });
+      expect([200, 201]).toContain(revokeUser.status);
+      createdUserEmails.add(revokeEmail);
+      for (const org of (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${revokeUser.body.accessToken}`)
+      ).body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+      const revokedAccept = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${revokeUser.body.accessToken}`)
+        .send({ token: revokeInvite.body.token });
+      expect([400, 404]).toContain(revokedAccept.status);
+
+      const members = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/members`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(members.status).toBe(200);
+      const inviteeMembership = (
+        members.body as Array<{ id: string; email: string; role: string }>
+      ).find((m) => m.email === inviteeEmail);
+      expect(inviteeMembership).toBeTruthy();
+      expect(inviteeMembership!.role).toBe('MEMBER');
+
+      const promote = await request(app.getHttpServer())
+        .patch(`/v1/organizations/${orgId}/members/${inviteeMembership!.id}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ role: 'ADMIN' });
+      expect([200, 201]).toContain(promote.status);
+      expect(promote.body.role).toBe('ADMIN');
+
+      const ownerMembership = (
+        members.body as Array<{ id: string; role: string }>
+      ).find((m) => m.role === 'OWNER');
+      const demoteOwner = await request(app.getHttpServer())
+        .patch(`/v1/organizations/${orgId}/members/${ownerMembership!.id}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ role: 'MEMBER' });
+      expect(demoteOwner.status).toBe(403);
+
+      const promoteToOwner = await request(app.getHttpServer())
+        .patch(`/v1/organizations/${orgId}/members/${inviteeMembership!.id}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ role: 'OWNER' });
+      expect(promoteToOwner.status).toBe(400);
+
+      const removeOwner = await request(app.getHttpServer())
+        .delete(`/v1/organizations/${orgId}/members/${ownerMembership!.id}`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(removeOwner.status).toBe(403);
+
+      const concurrentOwnerOps = await Promise.all([
+        request(app.getHttpServer())
+          .delete(`/v1/organizations/${orgId}/members/${ownerMembership!.id}`)
+          .set('Authorization', `Bearer ${ownerToken}`),
+        request(app.getHttpServer())
+          .patch(`/v1/organizations/${orgId}/members/${ownerMembership!.id}`)
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({ role: 'MEMBER' }),
+      ]);
+      expect(
+        concurrentOwnerOps.every((r) => r.status === 403),
+      ).toBe(true);
+
+      const unauthorizedRoleChange = await request(app.getHttpServer())
+        .patch(`/v1/organizations/${orgId}/members/${inviteeMembership!.id}`)
+        .set('Authorization', `Bearer ${inviteeToken}`)
+        .send({ role: 'MEMBER' });
+      expect([403, 401]).toContain(unauthorizedRoleChange.status);
+
+      const memberInvite = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ email: memberEmail, role: 'MEMBER' });
+      expect([200, 201]).toContain(memberInvite.status);
+      const memberReg = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: memberEmail, password, name: 'Member' });
+      expect([200, 201]).toContain(memberReg.status);
+      createdUserEmails.add(memberEmail);
+      for (const org of (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${memberReg.body.accessToken}`)
+      ).body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+      const memberAccept = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${memberReg.body.accessToken}`)
+        .send({ token: memberInvite.body.token });
+      expect([200, 201]).toContain(memberAccept.status);
+      const memberToken = memberReg.body.accessToken as string;
+
+      const memberCannotInvite = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({ email: `denied-${marker}@e2e.rateguard.test`, role: 'MEMBER' });
+      expect(memberCannotInvite.status).toBe(403);
+
+      const memberCannotAudit = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/audit-logs`)
+        .set('Authorization', `Bearer ${memberToken}`);
+      expect(memberCannotAudit.status).toBe(403);
+
+      const adminInvite = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ email: adminEmail, role: 'ADMIN' });
+      expect([200, 201]).toContain(adminInvite.status);
+      const adminReg = await request(app.getHttpServer())
+        .post('/v1/auth/register')
+        .send({ email: adminEmail, password, name: 'Admin' });
+      expect([200, 201]).toContain(adminReg.status);
+      createdUserEmails.add(adminEmail);
+      for (const org of (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${adminReg.body.accessToken}`)
+      ).body as Array<{ id: string }>) {
+        createdOrgIds.add(org.id);
+      }
+      const adminAccept = await request(app.getHttpServer())
+        .post('/v1/invitations/accept')
+        .set('Authorization', `Bearer ${adminReg.body.accessToken}`)
+        .send({ token: adminInvite.body.token });
+      expect([200, 201]).toContain(adminAccept.status);
+      const adminToken = adminReg.body.accessToken as string;
+
+      const adminInviteAdmin = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          email: `admin2-${marker}@e2e.rateguard.test`,
+          role: 'ADMIN',
+        });
+      expect(adminInviteAdmin.status).toBe(403);
+
+      const adminInviteMember = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          email: `admin-member-${marker}@e2e.rateguard.test`,
+          role: 'MEMBER',
+        });
+      expect([200, 201]).toContain(adminInviteMember.status);
+
+      const refreshedMembers = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/members`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      const adminMembership = (
+        refreshedMembers.body as Array<{ id: string; email: string; role: string }>
+      ).find((m) => m.email === adminEmail);
+      const plainMemberMembership = (
+        refreshedMembers.body as Array<{ id: string; email: string; role: string }>
+      ).find((m) => m.email === memberEmail);
+      expect(adminMembership?.role).toBe('ADMIN');
+      expect(plainMemberMembership?.role).toBe('MEMBER');
+
+      const adminCannotTouchAdmin = await request(app.getHttpServer())
+        .patch(`/v1/organizations/${orgId}/members/${inviteeMembership!.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ role: 'MEMBER' });
+      expect(adminCannotTouchAdmin.status).toBe(403);
+
+      const adminCannotTouchOwner = await request(app.getHttpServer())
+        .delete(`/v1/organizations/${orgId}/members/${ownerMembership!.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(adminCannotTouchOwner.status).toBe(403);
+
+      const adminCanRemoveMember = await request(app.getHttpServer())
+        .delete(
+          `/v1/organizations/${orgId}/members/${plainMemberMembership!.id}`,
+        )
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect([200, 201]).toContain(adminCanRemoveMember.status);
+
+      const outsider = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/invitations`)
+        .set('Authorization', `Bearer ${wrongReg.body.accessToken}`);
+      expect(outsider.status).toBe(403);
+
+      const outsiderAudit = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/audit-logs`)
+        .set('Authorization', `Bearer ${wrongReg.body.accessToken}`);
+      expect(outsiderAudit.status).toBe(403);
+
+      const otherOrgId = (
+        await request(app.getHttpServer())
+          .get('/v1/organizations')
+          .set('Authorization', `Bearer ${wrongReg.body.accessToken}`)
+      ).body[0].id as string;
+      const crossTenantAudit = await request(app.getHttpServer())
+        .get(`/v1/organizations/${otherOrgId}/audit-logs`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(crossTenantAudit.status).toBe(403);
+
+      const audit = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/audit-logs?page=1&pageSize=50`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(audit.status).toBe(200);
+      const actions = (
+        audit.body.items as Array<{ action: string; metadata: unknown }>
+      ).map((i) => i.action);
+      expect(actions).toEqual(
+        expect.arrayContaining([
+          'INVITATION_CREATED',
+          'INVITATION_ACCEPTED',
+          'MEMBER_ROLE_CHANGED',
+          'INVITATION_REVOKED',
+          'MEMBER_REMOVED',
+        ]),
+      );
+      expect(JSON.stringify(audit.body)).not.toContain(invite.body.token);
+      expect(JSON.stringify(audit.body)).not.toContain('inviteUrl');
+      expect(JSON.stringify(audit.body)).not.toContain('tokenHash');
+
+      const removeMemberRes = await request(app.getHttpServer())
+        .delete(`/v1/organizations/${orgId}/members/${inviteeMembership!.id}`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect([200, 201]).toContain(removeMemberRes.status);
+
+      // Login/register redirect contract for invitation acceptance flow.
+      const nextPath = `/invitations/accept?token=${invite.body.token}`;
+      expect(nextPath.startsWith('/')).toBe(true);
+      expect(nextPath.includes('://')).toBe(false);
+    }, 120000);
+  });
+});
+

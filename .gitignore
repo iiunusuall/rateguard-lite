@@ -1,15 +1,20 @@
 # Dependencies
 node_modules/
+**/node_modules/
 
 # Build
 dist/
+**/dist/
 build/
 coverage/
+**/.next/
+**/out/
 
 # Env / secrets (never commit real values)
 .env
 .env.*
 !.env.example
+!.env.*.example
 .env.local
 .env.*.local
 .env.development
@@ -36,8 +41,22 @@ npm-debug.log*
 Thumbs.db
 
 # Prisma local DBs
-prisma/*.db
-prisma/*.db-journal
+**/prisma/*.db
+**/prisma/*.db-journal
+
+# Database dumps / backups (never commit live data)
+*.dump
+*.sql.gz
+*.pgsql
+*.bak
+backup.sql
+**/backups/
+**/db-dumps/
 
 # Test
 /test-results/
+**/test-results/
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
