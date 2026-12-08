@@ -9,6 +9,7 @@ import {
   Activity,
   Building2,
   ChevronDown,
+  Gauge,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -48,6 +49,7 @@ const analyticsIcons: Record<AnalyticsSection, typeof Activity> = {
   errors: TriangleAlert,
   'api-keys': KeyRound,
   upstreams: Server,
+  quota: Gauge,
 };
 
 const SIDEBAR_COLLAPSE_KEY = 'rg.sidebar.collapsed';
@@ -133,6 +135,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { section: 'errors', label: t('analyticsNav.errors') },
     { section: 'api-keys', label: t('analyticsNav.apiKeys') },
     { section: 'upstreams', label: t('analyticsNav.upstreams') },
+    { section: 'quota', label: t('analyticsNav.quota') },
   ];
 
   const sessionQuery = useQuery({

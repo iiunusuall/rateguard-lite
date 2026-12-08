@@ -11,6 +11,7 @@ import {
   revokeApiKey,
   rotateApiKey,
 } from '@/features/api-keys/api';
+import { apiKeyUsageHref } from '@/features/quota/map-key-usage';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -216,7 +217,19 @@ export default function ProjectApiKeysPage() {
                   {t('project.perMin')}
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href={apiKeyUsageHref(key.id, {
+                    from: 'management',
+                    orgId,
+                    projectId,
+                    name: key.name,
+                  })}
+                >
+                  <Button size="sm" variant="secondary">
+                    {t('keyUsage.viewUsage')}
+                  </Button>
+                </Link>
                 <Button
                   size="sm"
                   variant="secondary"

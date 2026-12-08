@@ -235,6 +235,7 @@ export default function DashboardPage() {
   const trafficPoints = useMemo(
     () =>
       (timeseriesQuery.data?.points ?? []).map((point) => ({
+        timestamp: point.timestamp,
         label: formatBucketLabel(point.timestamp, locale),
         total: point.total,
         successful: point.successful,
@@ -631,45 +632,46 @@ export default function DashboardPage() {
             />
           </div>
 
-          <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)]">
-            <Card className="min-w-0">
-              <CardHeader className="flex flex-row items-center justify-between gap-3 p-4 pb-2">
-                <CardTitle className="text-sm font-semibold tracking-tight">
-                  {t('dashboard.trafficTitle')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-4 pt-0">
-                <TrafficTimeseriesChart
-                  points={trafficPoints}
-                  emptyLabel={t('dashboard.chartEmpty')}
-                  labels={{
-                    total: t('dashboard.trafficPrimary'),
-                    successful: t('dashboard.successful'),
-                    failed: t('dashboard.failed'),
-                    rateLimited: t('dashboard.rateLimited'),
-                  }}
-                  height={210}
-                />
-              </CardContent>
-            </Card>
+          <Card className="min-w-0">
+            <CardHeader className="flex flex-row items-center justify-between gap-3 p-4 pb-2">
+              <CardTitle className="text-sm font-semibold tracking-tight">
+                {t('dashboard.trafficTitle')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 pt-0">
+              <TrafficTimeseriesChart
+                points={trafficPoints}
+                emptyLabel={t('dashboard.chartEmpty')}
+                rangeFrom={timeseriesQuery.data?.range?.from}
+                rangeTo={timeseriesQuery.data?.range?.to}
+                bucketHours={timeseriesQuery.data?.bucketHours}
+                labels={{
+                  total: t('dashboard.trafficPrimary'),
+                  successful: t('dashboard.successful'),
+                  failed: t('dashboard.failed'),
+                  rateLimited: t('dashboard.rateLimited'),
+                }}
+                height={188}
+              />
+            </CardContent>
+          </Card>
 
-            <Card className="min-w-0">
-              <CardHeader className="p-4 pb-2">
-                <CardTitle className="text-sm font-semibold tracking-tight">
-                  {t('dashboard.errorTitle')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-4 pt-0">
-                <SimpleBarChart
-                  points={errorPoints}
-                  emptyLabel={t('dashboard.chartEmpty')}
-                  primaryLabel={t('dashboard.errorPrimary')}
-                  secondaryLabel={t('dashboard.errorSecondary')}
-                  height={210}
-                />
-              </CardContent>
-            </Card>
-          </div>
+          <Card className="min-w-0">
+            <CardHeader className="p-4 pb-2">
+              <CardTitle className="text-sm font-semibold tracking-tight">
+                {t('dashboard.errorTitle')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 pt-0">
+              <SimpleBarChart
+                points={errorPoints}
+                emptyLabel={t('dashboard.chartEmpty')}
+                primaryLabel={t('dashboard.errorPrimary')}
+                secondaryLabel={t('dashboard.errorSecondary')}
+                height={160}
+              />
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader className="p-4 pb-2">

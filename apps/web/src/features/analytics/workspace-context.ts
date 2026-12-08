@@ -47,6 +47,7 @@ export const ANALYTICS_SECTIONS = [
   'errors',
   'api-keys',
   'upstreams',
+  'quota',
 ] as const;
 
 export type AnalyticsSection = (typeof ANALYTICS_SECTIONS)[number];

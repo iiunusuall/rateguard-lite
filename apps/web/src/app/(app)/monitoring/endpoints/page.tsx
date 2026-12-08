@@ -1,14 +1,18 @@
 'use client';
 
-import { Suspense, useMemo } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AnalyticsSectionShell,
   AnalyticsWorkspaceProvider,
   useAnalyticsSectionContext,
 } from '@/features/analytics/analytics-section-shell';
-import { fetchActivity, fetchStatusCodes } from '@/features/analytics/api';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  fetchEndpointAggregates,
+  fetchStatusCodes,
+} from '@/features/analytics/api';
+import { MetricCard } from '@/components/ui/metric-card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Table,
   TableBody,
@@ -17,62 +21,103 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError } from '@/lib/api';
 import { useI18n } from '@/i18n/provider';
 
+function formatLatency(
+  value: number | null | undefined,
+  formatNumber: (value: number) => string,
+  msLabel: string,
+) {
+  if (value == null) return '—';
+  return `${formatNumber(value)} ${msLabel}`;
+}
+
 function EndpointsContent() {
-  const { t, formatNumber, formatDate } = useI18n();
+  const { t, formatNumber } = useI18n();
   const { orgId, projectId, range, analyticsAllowed, contextReady } =
     useAnalyticsSectionContext();
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+
+  useEffect(() => {
+    setPage(1);
+  }, [orgId, projectId, range]);
 
   const statusQuery = useQuery({
     queryKey: ['analytics', 'status', orgId, projectId, range],
     queryFn: () => fetchStatusCodes(orgId, projectId, range),
     enabled: contextReady && analyticsAllowed,
   });
-  const activityQuery = useQuery({
-    queryKey: ['analytics', 'activity', orgId, projectId, range, 1],
-    queryFn: () => fetchActivity(orgId, projectId, range, 1),
+  const endpointsQuery = useQuery({
+    queryKey: ['analytics', 'endpoints', orgId, projectId, range, page, pageSize],
+    queryFn: () =>
+      fetchEndpointAggregates(orgId, projectId, range, page, pageSize),
     enabled: contextReady && analyticsAllowed,
   });
 
-  const pathRollup = useMemo(() => {
-    const map = new Map<string, { method: string; path: string; count: number }>();
-    for (const item of activityQuery.data?.items ?? []) {
-      const key = `${item.method} ${item.path}`;
-      const existing = map.get(key);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        map.set(key, { method: item.method, path: item.path, count: 1 });
-      }
-    }
-    return [...map.values()].sort((a, b) => b.count - a.count);
-  }, [activityQuery.data?.items]);
-
   const schemaMissing =
-    statusQuery.error instanceof ApiError && statusQuery.error.status === 503;
+    endpointsQuery.error instanceof ApiError &&
+    endpointsQuery.error.status === 503;
   const forbidden =
-    statusQuery.error instanceof ApiError && statusQuery.error.status === 403;
+    endpointsQuery.error instanceof ApiError &&
+    endpointsQuery.error.status === 403;
+
+  const items = endpointsQuery.data?.items ?? [];
+  const total = endpointsQuery.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const ms = t('monitoring.ms');
+  const top = items[0];
+
+  const retry = () => {
+    void statusQuery.refetch();
+    void endpointsQuery.refetch();
+  };
 
   return (
     <AnalyticsSectionShell
       title={t('analyticsNav.endpoints')}
       description={t('analyticsNav.endpointsDescription')}
-      loading={statusQuery.isLoading || activityQuery.isLoading}
+      loading={
+        (statusQuery.isLoading || endpointsQuery.isLoading) &&
+        !endpointsQuery.data
+      }
       schemaMissing={schemaMissing}
       forbidden={forbidden}
-      error={statusQuery.isError && !schemaMissing && !forbidden}
-      onRetry={() => void statusQuery.refetch()}
+      error={endpointsQuery.isError && !schemaMissing && !forbidden}
+      onRetry={retry}
     >
-      <div className="rounded-xl border border-border bg-surface-muted px-4 py-3 text-sm text-muted">
-        {t('analyticsNav.endpointsLimitation')}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          label={t('monitoring.endpointGroups')}
+          value={formatNumber(total)}
+        />
+        <MetricCard
+          label={t('monitoring.topEndpoint')}
+          value={top ? `${top.method} ${top.path}` : '—'}
+          hint={
+            top
+              ? t('monitoring.requestsCount').replace(
+                  '{count}',
+                  formatNumber(top.total),
+                )
+              : undefined
+          }
+        />
+        <MetricCard
+          label={t('monitoring.avgLatency')}
+          value={formatLatency(top?.averageLatencyMs, formatNumber, ms)}
+        />
+        <MetricCard
+          label={t('monitoring.p95Latency')}
+          value={formatLatency(top?.p95LatencyMs, formatNumber, ms)}
+        />
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-2">
-        <Card>
+      <div className="grid gap-3 xl:grid-cols-3">
+        <Card className="min-w-0 xl:col-span-1">
           <CardHeader className="p-4 pb-2">
             <CardTitle className="text-sm">{t('monitoring.statusTitle')}</CardTitle>
           </CardHeader>
@@ -97,97 +142,105 @@ function EndpointsContent() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="p-4 pb-2">
+        <Card className="min-w-0 xl:col-span-2">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 p-4 pb-2">
             <CardTitle className="text-sm">
-              {t('analyticsNav.recentPathsTitle')}
+              {t('monitoring.endpointsTableTitle')}
             </CardTitle>
-            <CardDescription>
-              {t('analyticsNav.recentPathsBody')}
-            </CardDescription>
+            <p className="text-xs text-muted">
+              {t('monitoring.page').replace('{page}', formatNumber(page))}
+              {total > 0
+                ? ` · ${formatNumber(total)} ${t('monitoring.endpointGroups').toLowerCase()}`
+                : ''}
+            </p>
           </CardHeader>
           <CardContent className="p-4 pt-0">
-            {pathRollup.length === 0 ? (
-              <p className="text-sm text-muted">{t('monitoring.chartEmpty')}</p>
+            {items.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted">
+                {t('monitoring.chartEmpty')}
+              </p>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('monitoring.method')}</TableHead>
-                    <TableHead>{t('monitoring.path')}</TableHead>
-                    <TableHead>{t('monitoring.requests')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {pathRollup.map((row) => (
-                    <TableRow key={`${row.method}-${row.path}`}>
-                      <TableCell>
-                        <span className="ltr-isolate font-medium">
-                          {row.method}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="ltr-isolate break-all">{row.path}</span>
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {formatNumber(row.count)}
-                      </TableCell>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('monitoring.method')}</TableHead>
+                      <TableHead>{t('monitoring.path')}</TableHead>
+                      <TableHead>{t('monitoring.requests')}</TableHead>
+                      <TableHead>{t('monitoring.successful')}</TableHead>
+                      <TableHead>{t('monitoring.failed')}</TableHead>
+                      <TableHead>{t('monitoring.rateLimited')}</TableHead>
+                      <TableHead>{t('monitoring.avgLatency')}</TableHead>
+                      <TableHead>{t('monitoring.p95Latency')}</TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {items.map((row) => (
+                      <TableRow key={`${row.method}-${row.path}`}>
+                        <TableCell>
+                          <span className="ltr-isolate font-medium">
+                            {row.method}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <span className="ltr-isolate break-all">
+                            {row.path}
+                          </span>
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {formatNumber(row.total)}
+                        </TableCell>
+                        <TableCell className="tabular-nums text-success">
+                          {formatNumber(row.successful)}
+                        </TableCell>
+                        <TableCell className="tabular-nums text-danger">
+                          {formatNumber(row.failed)}
+                        </TableCell>
+                        <TableCell className="tabular-nums text-warning">
+                          {formatNumber(row.rateLimited)}
+                        </TableCell>
+                        <TableCell className="tabular-nums whitespace-nowrap">
+                          {formatLatency(
+                            row.averageLatencyMs,
+                            formatNumber,
+                            ms,
+                          )}
+                        </TableCell>
+                        <TableCell className="tabular-nums whitespace-nowrap">
+                          {formatLatency(row.p95LatencyMs, formatNumber, ms)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
             )}
+
+            {totalPages > 1 ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={page <= 1 || endpointsQuery.isFetching}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  {t('monitoring.previous')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={page >= totalPages || endpointsQuery.isFetching}
+                  onClick={() =>
+                    setPage((current) => Math.min(totalPages, current + 1))
+                  }
+                >
+                  {t('monitoring.next')}
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </div>
-
-      <Card>
-        <CardHeader className="p-4 pb-2">
-          <CardTitle className="text-sm">{t('monitoring.activityTitle')}</CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-0">
-          {(activityQuery.data?.items.length ?? 0) === 0 ? (
-            <p className="py-6 text-center text-sm text-muted">
-              {t('monitoring.activityEmpty')}
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('monitoring.time')}</TableHead>
-                  <TableHead>{t('monitoring.method')}</TableHead>
-                  <TableHead>{t('monitoring.path')}</TableHead>
-                  <TableHead>{t('monitoring.status')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {activityQuery.data?.items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell className="whitespace-nowrap">
-                      {formatDate(item.createdAt)}
-                    </TableCell>
-                    <TableCell>
-                      <span className="ltr-isolate">{item.method}</span>
-                    </TableCell>
-                    <TableCell>
-                      <span className="ltr-isolate break-all">{item.path}</span>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          item.statusCode >= 400 ? 'warning' : 'success'
-                        }
-                      >
-                        {item.statusCode}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
     </AnalyticsSectionShell>
   );
 }

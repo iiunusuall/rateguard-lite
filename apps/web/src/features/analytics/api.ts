@@ -1,5 +1,8 @@
 import type {
   AnalyticsActivityItem,
+  AnalyticsEndpointsPage,
+  AnalyticsLatencySummary,
+  AnalyticsLatencyTrend,
   AnalyticsOverview,
   AnalyticsTimeseriesPoint,
 } from '@rateguard/shared';
@@ -28,6 +31,7 @@ export function fetchAnalyticsTimeseries(
 ) {
   return apiFetch<{
     bucketHours: number;
+    range: { from: string; to: string };
     points: AnalyticsTimeseriesPoint[];
   }>(
     `/v1/organizations/${orgId}/projects/${projectId}/analytics/timeseries?${rangeQuery(range)}`,
@@ -115,5 +119,37 @@ export function fetchActivity(
     items: AnalyticsActivityItem[];
   }>(
     `/v1/organizations/${orgId}/projects/${projectId}/analytics/activity?${rangeQuery(range)}&page=${page}&pageSize=20`,
+  );
+}
+
+export function fetchLatencySummary(
+  orgId: string,
+  projectId: string,
+  range: AnalyticsRangePreset,
+) {
+  return apiFetch<AnalyticsLatencySummary>(
+    `/v1/organizations/${orgId}/projects/${projectId}/analytics/latency?${rangeQuery(range)}`,
+  );
+}
+
+export function fetchLatencyTrend(
+  orgId: string,
+  projectId: string,
+  range: AnalyticsRangePreset,
+) {
+  return apiFetch<AnalyticsLatencyTrend>(
+    `/v1/organizations/${orgId}/projects/${projectId}/analytics/latency-trend?${rangeQuery(range)}`,
+  );
+}
+
+export function fetchEndpointAggregates(
+  orgId: string,
+  projectId: string,
+  range: AnalyticsRangePreset,
+  page = 1,
+  pageSize = 20,
+) {
+  return apiFetch<AnalyticsEndpointsPage>(
+    `/v1/organizations/${orgId}/projects/${projectId}/analytics/endpoints?${rangeQuery(range)}&page=${page}&pageSize=${pageSize}`,
   );
 }

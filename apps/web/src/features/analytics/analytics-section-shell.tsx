@@ -57,6 +57,13 @@ type AnalyticsSectionShellProps = {
   error?: boolean;
   onRetry?: () => void;
   actions?: ReactNode;
+  /** Hide the analytics time-range control (e.g. live Redis usage pages). */
+  hideRange?: boolean;
+  /**
+   * When false, org members can view the section without OWNER/ADMIN analytics role.
+   * Default true preserves Monitoring & Analytics RBAC.
+   */
+  requireAnalyticsRole?: boolean;
   children: ReactNode;
 };
 
@@ -69,6 +76,8 @@ export function AnalyticsSectionShell({
   error,
   onRetry,
   actions,
+  hideRange = false,
+  requireAnalyticsRole = true,
   children,
 }: AnalyticsSectionShellProps) {
   const { t } = useI18n();
@@ -184,29 +193,31 @@ export function AnalyticsSectionShell({
             ))}
           </Select>
         </div>
-        <div className="space-y-1">
-          <p className="text-xs text-muted">{t('dashboard.rangeLabel')}</p>
-          <div
-            className="rg-range-group"
-            role="group"
-            aria-label={t('dashboard.rangeLabel')}
-          >
-            {ranges.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={
-                  range === item.id
-                    ? 'rounded-md bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]'
-                    : 'rounded-md px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]'
-                }
-                onClick={() => setRange(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
+        {!hideRange ? (
+          <div className="space-y-1">
+            <p className="text-xs text-muted">{t('dashboard.rangeLabel')}</p>
+            <div
+              className="rg-range-group"
+              role="group"
+              aria-label={t('dashboard.rangeLabel')}
+            >
+              {ranges.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={
+                    range === item.id
+                      ? 'rounded-md bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]'
+                      : 'rounded-md px-2.5 py-1.5 text-xs font-medium text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]'
+                  }
+                  onClick={() => setRange(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        ) : null}
         {selectedOrg?.role ? (
           <Badge variant="outline" className="self-center sm:self-end">
             {t('dashboard.role')}: {selectedOrg.role}
@@ -228,7 +239,7 @@ export function AnalyticsSectionShell({
         />
       ) : null}
 
-      {contextReady && !analyticsAllowed ? (
+      {contextReady && requireAnalyticsRole && !analyticsAllowed ? (
         <EmptyState
           icon={ShieldAlert}
           title={t('dashboard.permissionTitle')}
@@ -241,13 +252,17 @@ export function AnalyticsSectionShell({
         />
       ) : null}
 
-      {contextReady && analyticsAllowed && schemaMissing ? (
+      {contextReady &&
+      (!requireAnalyticsRole || analyticsAllowed) &&
+      schemaMissing ? (
         <div className="rounded-xl border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning">
           {t('monitoring.schemaMissing')}
         </div>
       ) : null}
 
-      {contextReady && analyticsAllowed && (forbidden || error) ? (
+      {contextReady &&
+      (!requireAnalyticsRole || analyticsAllowed) &&
+      (forbidden || error) ? (
         <EmptyState
           icon={ShieldAlert}
           title={t('monitoring.loadFailed')}
@@ -261,7 +276,9 @@ export function AnalyticsSectionShell({
         />
       ) : null}
 
-      {contextReady && analyticsAllowed && loading ? (
+      {contextReady &&
+      (!requireAnalyticsRole || analyticsAllowed) &&
+      loading ? (
         <div className="space-y-3" aria-hidden>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {Array.from({ length: 4 }).map((_, index) => (
@@ -273,7 +290,7 @@ export function AnalyticsSectionShell({
       ) : null}
 
       {contextReady &&
-      analyticsAllowed &&
+      (!requireAnalyticsRole || analyticsAllowed) &&
       !loading &&
       !schemaMissing &&
       !forbidden &&

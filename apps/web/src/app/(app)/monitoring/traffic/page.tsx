@@ -88,6 +88,7 @@ function TrafficOverviewContent() {
   const volumePoints = useMemo(
     () =>
       (timeseriesQuery.data?.points ?? []).map((point) => ({
+        timestamp: point.timestamp,
         label: formatBucketLabel(point.timestamp, locale),
         total: point.total,
         successful: point.successful,
@@ -145,13 +146,16 @@ function TrafficOverviewContent() {
           <TrafficTimeseriesChart
             points={volumePoints}
             emptyLabel={t('monitoring.chartEmpty')}
+            rangeFrom={timeseriesQuery.data?.range?.from}
+            rangeTo={timeseriesQuery.data?.range?.to}
+            bucketHours={timeseriesQuery.data?.bucketHours}
             labels={{
               total: t('monitoring.volumePrimary'),
               successful: t('monitoring.successful'),
               failed: t('monitoring.failed'),
               rateLimited: t('monitoring.rateLimited'),
             }}
-            height={220}
+            height={200}
           />
         </CardContent>
       </Card>
