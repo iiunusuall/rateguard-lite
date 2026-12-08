@@ -307,6 +307,28 @@ describe('RateGuard Lite (e2e)', () => {
         .set('Authorization', `Bearer ${accessToken}`);
       expect(usage.status).toBe(200);
       expect(usage.body.current.minuteUsed).toBeGreaterThanOrEqual(2);
+      expect(Array.isArray(usage.body.windows)).toBe(true);
+      expect(usage.body.windows.length).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(usage.body)).not.toContain(rawKey);
+
+      const usageOverview = await request(app.getHttpServer())
+        .get(
+          `/v1/organizations/${orgId}/projects/${projectId}/usage/overview?page=1&pageSize=20`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(usageOverview.status).toBe(200);
+      expect(usageOverview.body.redisAvailable).toBeDefined();
+      expect(usageOverview.body.advancedSchemaReady).toBeDefined();
+      expect(Array.isArray(usageOverview.body.items)).toBe(true);
+      expect(JSON.stringify(usageOverview.body)).not.toContain(rawKey);
+      expect(JSON.stringify(usageOverview.body)).not.toMatch(/keyHash/i);
+
+      const usageOverviewBadPage = await request(app.getHttpServer())
+        .get(
+          `/v1/organizations/${orgId}/projects/${projectId}/usage/overview?page=0`,
+        )
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(usageOverviewBadPage.status).toBe(400);
 
       const rotated = await request(app.getHttpServer())
         .post(
@@ -1196,6 +1218,13 @@ describe('RateGuard Lite (e2e)', () => {
             `Bearer ${memberRegister.body.accessToken}`,
           );
         expect(memberDeniedOverview.status).toBe(403);
+
+        const memberDeniedUsageOverview = await request(app.getHttpServer())
+          .get(
+            `/v1/organizations/${orgId}/projects/${projectId}/usage/overview`,
+          )
+          .set('Authorization', `Bearer ${memberRegister.body.accessToken}`);
+        expect(memberDeniedUsageOverview.status).toBe(403);
 
         const memberDeniedExport = await request(app.getHttpServer())
           .get(`${base}/export?format=json&range=24h`)

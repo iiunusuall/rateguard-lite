@@ -38,12 +38,20 @@ import type {
   RateLimitWindowSpec,
   WindowUsage,
 } from './rate-limit.types';
+import {
+  buildRedisCounterKey,
+  resolveRedisCounterKeyMode,
+} from './redis-counter-key';
 
 export type {
   EffectiveRateLimits,
   RateLimitDecision,
   ConsumeContext,
 } from './rate-limit.types';
+export {
+  buildRedisCounterKey,
+  resolveRedisCounterKeyMode,
+} from './redis-counter-key';
 
 @Injectable()
 export class RateLimitService {
@@ -370,8 +378,9 @@ export class RateLimitService {
   ): Promise<RateLimitDecision> {
     const nowSeconds = Math.floor(Date.now() / 1000);
     const windows = limits.windows;
+    const mode = resolveRedisCounterKeyMode(windows);
 
-    if (windows.length === 2 && windows[0].id === 'short' && windows[1].id === 'long') {
+    if (mode === 'dual-legacy') {
       return this.consumeDualLegacy(limits, nowSeconds);
     }
 
@@ -379,10 +388,7 @@ export class RateLimitService {
     const argLimits: number[] = [];
     const argTtls: number[] = [];
     for (const window of windows) {
-      const bucket = Math.floor(nowSeconds / window.windowSeconds);
-      keys.push(
-        `rl:w:${window.id}:${window.subjectKey}:${window.windowSeconds}:${bucket}`,
-      );
+      keys.push(buildRedisCounterKey(window, nowSeconds, 'multi'));
       argLimits.push(window.limit);
       argTtls.push(window.windowSeconds + Math.min(3600, Math.max(60, window.windowSeconds)));
     }
@@ -406,12 +412,16 @@ export class RateLimitService {
     limits: EffectiveRateLimits,
     nowSeconds: number,
   ): Promise<RateLimitDecision> {
-    const shortBucket = Math.floor(nowSeconds / limits.shortWindowSeconds);
-    const longBucket = Math.floor(nowSeconds / limits.longWindowSeconds);
-    // Keep historical key format rl:s:{apiKeyId}:... / rl:l:{apiKeyId}:...
-    const apiKeyId = limits.windows[0].subjectKey.replace(/^key:/, '');
-    const shortKeyLegacy = `rl:s:${apiKeyId}:${limits.shortWindowSeconds}:${shortBucket}`;
-    const longKeyLegacy = `rl:l:${apiKeyId}:${limits.longWindowSeconds}:${longBucket}`;
+    const shortKeyLegacy = buildRedisCounterKey(
+      limits.windows[0],
+      nowSeconds,
+      'dual-legacy',
+    );
+    const longKeyLegacy = buildRedisCounterKey(
+      limits.windows[1],
+      nowSeconds,
+      'dual-legacy',
+    );
 
     const shortTtl = limits.shortWindowSeconds + 60;
     const longTtl = limits.longWindowSeconds + 3600;
@@ -550,38 +560,45 @@ export class RateLimitService {
   > {
     const limits = await this.resolveEffectiveLimits(apiKey, context);
     const nowSeconds = Math.floor(Date.now() / 1000);
+    const mode = resolveRedisCounterKeyMode(limits.windows);
 
-    const usedCounts: number[] = [];
-    for (const window of limits.windows) {
-      const bucket = Math.floor(nowSeconds / window.windowSeconds);
-      let key: string;
-      if (window.id === 'short' || window.id === 'long') {
-        const prefix = window.id === 'short' ? 'rl:s' : 'rl:l';
-        key = `${prefix}:${apiKey.id}:${window.windowSeconds}:${bucket}`;
-      } else {
-        key = `rl:w:${window.id}:${window.subjectKey}:${window.windowSeconds}:${bucket}`;
+    try {
+      const usedCounts: number[] = [];
+      for (const window of limits.windows) {
+        const key = buildRedisCounterKey(window, nowSeconds, mode);
+        const raw = await this.redis.get(key);
+        usedCounts.push(raw ? parseInt(raw, 10) : 0);
       }
-      const raw = await this.redis.get(key);
-      usedCounts.push(raw ? parseInt(raw, 10) : 0);
-    }
 
-    const decision = this.toDecision(
-      limits,
-      limits.windows,
-      usedCounts,
-      true,
-      -1,
-      0,
-      nowSeconds,
-    );
-    const {
-      allowed: _a,
-      retryAfterSeconds: _r,
-      deniedBy: _d,
-      deniedWindowId: _w,
-      ...rest
-    } = decision;
-    return rest;
+      const decision = this.toDecision(
+        limits,
+        limits.windows,
+        usedCounts,
+        true,
+        -1,
+        0,
+        nowSeconds,
+      );
+      const {
+        allowed: _a,
+        retryAfterSeconds: _r,
+        deniedBy: _d,
+        deniedWindowId: _w,
+        ...rest
+      } = decision;
+      return rest;
+    } catch (error: unknown) {
+      if (error instanceof ServiceUnavailableException) {
+        throw error;
+      }
+      // Peek must never invent zero usage when Redis is unavailable.
+      this.logger.warn(
+        'API key usage peek failed; Redis counter backend unavailable',
+      );
+      throw new ServiceUnavailableException(
+        'Rate limiting temporarily unavailable. Try again later.',
+      );
+    }
   }
 
   /**

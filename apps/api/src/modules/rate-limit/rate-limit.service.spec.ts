@@ -211,6 +211,59 @@ describe('RateLimitService', () => {
     expect(usage.minuteUsed).toBe(1);
     expect(usage.dayUsed).toBe(2);
     expect(usage.minuteRemaining).toBe(1);
+    expect(redis.get.mock.calls[0][0]).toContain('rl:s:key-1:');
+    expect(redis.get.mock.calls[1][0]).toContain('rl:l:key-1:');
+  });
+
+  it('peeks multi-window short/long counters from rl:w keys (consume parity)', async () => {
+    resetPolicySchemaCacheForTests();
+    resetAdvancedRateLimitSchemaCacheForTests();
+    prisma.$queryRawUnsafe.mockResolvedValue([]);
+    prisma.rateLimitPolicy.findFirst.mockResolvedValueOnce({
+      id: 'pol-multi',
+      projectId: 'project-1',
+      shortLimit: 10,
+      shortWindowSeconds: 60,
+      longLimit: 100,
+      longWindowSeconds: 3600,
+      extraWindows: [],
+      burstLimit: 5,
+      burstWindowSeconds: 1,
+      quotaLimit: 1000,
+      quotaPeriodSeconds: 86400,
+      status: 'ACTIVE',
+      isDefault: false,
+    });
+    redis.get.mockImplementation(async (key: string) => {
+      if (key.includes('rl:w:short:')) return '3';
+      if (key.includes('rl:w:long:')) return '7';
+      if (key.includes('rl:w:burst:')) return '1';
+      if (key.includes('rl:w:quota:')) return '40';
+      return '0';
+    });
+
+    const usage = await service.peek({ ...apiKey, policyId: 'pol-multi' });
+
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(usage.minuteUsed).toBe(3);
+    expect(usage.dayUsed).toBe(7);
+    expect(usage.windows.find((w) => w.id === 'quota')?.used).toBe(40);
+    expect(usage.windows.find((w) => w.id === 'burst')?.used).toBe(1);
+    expect(
+      redis.get.mock.calls.some((call) => String(call[0]).includes('rl:s:')),
+    ).toBe(false);
+    expect(
+      redis.get.mock.calls.some((call) =>
+        String(call[0]).includes('rl:w:short:'),
+      ),
+    ).toBe(true);
+  });
+
+  it('throws 503 when peek cannot read Redis counters', async () => {
+    redis.get.mockRejectedValue(new Error('ECONNREFUSED'));
+    await expect(service.peek(apiKey)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
   });
 
   it('formats UTC calendar day and minute fixed-window buckets', () => {
