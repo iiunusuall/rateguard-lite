@@ -298,6 +298,192 @@ export class AnalyticsService {
   }
 
   /**
+   * Latency percentiles from GatewayRequestEvent.latencyMs via PostgreSQL
+   * percentile_cont — never loads raw events into app memory.
+   */
+  async latency(orgId: string, projectId: string, range: AnalyticsRange) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        samples: bigint;
+        avg_ms: number | null;
+        p50_ms: number | null;
+        p95_ms: number | null;
+        p99_ms: number | null;
+        min_ms: number | null;
+        max_ms: number | null;
+      }>
+    >`
+      SELECT
+        COUNT(*)::bigint AS samples,
+        AVG("latencyMs")::float AS avg_ms,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY "latencyMs")::float AS p50_ms,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY "latencyMs")::float AS p95_ms,
+        percentile_cont(0.99) WITHIN GROUP (ORDER BY "latencyMs")::float AS p99_ms,
+        MIN("latencyMs")::float AS min_ms,
+        MAX("latencyMs")::float AS max_ms
+      FROM "GatewayRequestEvent"
+      WHERE "projectId" = ${projectId}
+        AND "createdAt" >= ${range.from}
+        AND "createdAt" <= ${range.to}
+        AND "latencyMs" IS NOT NULL
+    `;
+
+    const row = rows[0];
+    const samples = Number(row?.samples ?? 0);
+    return {
+      range: { from: range.from.toISOString(), to: range.to.toISOString() },
+      samples,
+      averageMs: samples > 0 ? roundLatencyMs(row?.avg_ms) : null,
+      p50Ms: samples > 0 ? roundLatencyMs(row?.p50_ms) : null,
+      p95Ms: samples > 0 ? roundLatencyMs(row?.p95_ms) : null,
+      p99Ms: samples > 0 ? roundLatencyMs(row?.p99_ms) : null,
+      minMs: samples > 0 ? roundLatencyMs(row?.min_ms) : null,
+      maxMs: samples > 0 ? roundLatencyMs(row?.max_ms) : null,
+    };
+  }
+
+  /** Time-bucketed latency statistics for performance trend charts. */
+  async latencyTrend(orgId: string, projectId: string, range: AnalyticsRange) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const bucketHours = this.bucketHours(range);
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        bucket: Date;
+        samples: bigint;
+        avg_ms: number | null;
+        p50_ms: number | null;
+        p95_ms: number | null;
+        p99_ms: number | null;
+      }>
+    >`
+      SELECT
+        to_timestamp(
+          floor(extract(epoch from "createdAt") / ${bucketHours * 3600})
+            * ${bucketHours * 3600}
+        ) AS bucket,
+        COUNT("latencyMs")::bigint AS samples,
+        AVG("latencyMs")::float AS avg_ms,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY "latencyMs")::float AS p50_ms,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY "latencyMs")::float AS p95_ms,
+        percentile_cont(0.99) WITHIN GROUP (ORDER BY "latencyMs")::float AS p99_ms
+      FROM "GatewayRequestEvent"
+      WHERE "projectId" = ${projectId}
+        AND "createdAt" >= ${range.from}
+        AND "createdAt" <= ${range.to}
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `;
+
+    return {
+      range: { from: range.from.toISOString(), to: range.to.toISOString() },
+      bucketHours,
+      points: rows.map((row) => {
+        const samples = Number(row.samples);
+        return {
+          timestamp: new Date(row.bucket).toISOString(),
+          samples,
+          averageMs: samples > 0 ? roundLatencyMs(row.avg_ms) : null,
+          p50Ms: samples > 0 ? roundLatencyMs(row.p50_ms) : null,
+          p95Ms: samples > 0 ? roundLatencyMs(row.p95_ms) : null,
+          p99Ms: samples > 0 ? roundLatencyMs(row.p99_ms) : null,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Server-side endpoint aggregation (method + path) with bounded pagination.
+   */
+  async endpoints(
+    orgId: string,
+    projectId: string,
+    range: AnalyticsRange,
+    page = 1,
+    pageSize = 20,
+  ) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const take = this.parsePageSize(pageSize);
+    const currentPage = this.parsePage(page);
+    const skip = (currentPage - 1) * take;
+
+    const [countRows, rows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ total: bigint }>>`
+        SELECT COUNT(*)::bigint AS total
+        FROM (
+          SELECT 1
+          FROM "GatewayRequestEvent"
+          WHERE "projectId" = ${projectId}
+            AND "createdAt" >= ${range.from}
+            AND "createdAt" <= ${range.to}
+          GROUP BY method, path
+        ) AS endpoint_groups
+      `,
+      this.prisma.$queryRaw<
+        Array<{
+          method: string;
+          path: string;
+          total: bigint;
+          successful: bigint;
+          failed: bigint;
+          rate_limited: bigint;
+          avg_ms: number | null;
+          p95_ms: number | null;
+        }>
+      >`
+        SELECT
+          method,
+          path,
+          COUNT(*)::bigint AS total,
+          COUNT(*) FILTER (WHERE category = 'SUCCESS')::bigint AS successful,
+          COUNT(*) FILTER (WHERE category <> 'SUCCESS')::bigint AS failed,
+          COUNT(*) FILTER (WHERE category = 'RATE_LIMITED')::bigint AS rate_limited,
+          AVG("latencyMs")::float AS avg_ms,
+          percentile_cont(0.95) WITHIN GROUP (ORDER BY "latencyMs")::float AS p95_ms
+        FROM "GatewayRequestEvent"
+        WHERE "projectId" = ${projectId}
+          AND "createdAt" >= ${range.from}
+          AND "createdAt" <= ${range.to}
+        GROUP BY method, path
+        ORDER BY total DESC, method ASC, path ASC
+        LIMIT ${take}
+        OFFSET ${skip}
+      `,
+    ]);
+
+    return {
+      range: { from: range.from.toISOString(), to: range.to.toISOString() },
+      page: currentPage,
+      pageSize: take,
+      total: Number(countRows[0]?.total ?? 0),
+      items: rows.map((row) => ({
+        method: row.method,
+        path: row.path,
+        total: Number(row.total),
+        successful: Number(row.successful),
+        failed: Number(row.failed),
+        rateLimited: Number(row.rate_limited),
+        averageLatencyMs: roundLatencyMs(row.avg_ms),
+        p95LatencyMs: roundLatencyMs(row.p95_ms),
+      })),
+    };
+  }
+
+  parsePage(raw: number): number {
+    if (!Number.isFinite(raw) || raw < 1 || !Number.isInteger(raw)) {
+      throw new BadRequestException('page must be an integer >= 1');
+    }
+    return raw;
+  }
+
+  parsePageSize(raw: number): number {
+    if (!Number.isFinite(raw) || raw < 1 || !Number.isInteger(raw)) {
+      throw new BadRequestException('pageSize must be an integer >= 1');
+    }
+    return Math.min(raw, 100);
+  }
+
+  /**
    * Project-scoped event export for CSV/JSON downloads.
    * Caps rows at ANALYTICS_EXPORT_MAX_ROWS to bound memory and query cost.
    */
@@ -451,4 +637,9 @@ export class AnalyticsService {
       throw new NotFoundException('Project not found');
     }
   }
+}
+
+function roundLatencyMs(value: number | null | undefined): number | null {
+  if (value == null || Number.isNaN(Number(value))) return null;
+  return Math.round(Number(value));
 }

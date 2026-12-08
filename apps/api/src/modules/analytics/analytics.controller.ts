@@ -179,4 +179,63 @@ export class AnalyticsController {
       pageSize ? Number(pageSize) : 20,
     );
   }
+
+  @Get('latency')
+  @ApiOperation({
+    summary: 'Latency summary with percentiles',
+    description:
+      'Returns average, p50, p95, p99, min, and max latency in milliseconds from GatewayRequestEvent rows with non-null latencyMs.',
+  })
+  latency(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Query('range') range?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const parsed = this.analyticsService.parseRange({ range, from, to });
+    return this.analyticsService.latency(orgId, projectId, parsed);
+  }
+
+  @Get('latency-trend')
+  @ApiOperation({
+    summary: 'Time-bucketed latency trend',
+    description:
+      'Returns per-bucket average and percentile latency statistics for the selected range.',
+  })
+  latencyTrend(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Query('range') range?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const parsed = this.analyticsService.parseRange({ range, from, to });
+    return this.analyticsService.latencyTrend(orgId, projectId, parsed);
+  }
+
+  @Get('endpoints')
+  @ApiOperation({
+    summary: 'Aggregated endpoint analytics',
+    description:
+      'Server-side GROUP BY method+path with request totals, success/failure/rate-limited counts, average latency, and p95 latency.',
+  })
+  endpoints(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Query('range') range?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    const parsed = this.analyticsService.parseRange({ range, from, to });
+    return this.analyticsService.endpoints(
+      orgId,
+      projectId,
+      parsed,
+      page ? Number(page) : 1,
+      pageSize ? Number(pageSize) : 20,
+    );
+  }
 }

@@ -167,4 +167,181 @@ describe('AnalyticsService', () => {
       expect(result.contentType).toContain('text/csv');
     }
   });
+
+  function readyPrisma(overrides: Record<string, unknown> = {}) {
+    return {
+      $queryRawUnsafe: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
+      $queryRaw: jest.fn(),
+      project: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'proj' }),
+      },
+      ...overrides,
+    };
+  }
+
+  const range = {
+    from: new Date('2026-01-01T00:00:00.000Z'),
+    to: new Date('2026-01-02T00:00:00.000Z'),
+  };
+
+  it('returns rounded latency percentiles from SQL aggregates', async () => {
+    const prisma = readyPrisma({
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          samples: 5n,
+          avg_ms: 42.6,
+          p50_ms: 40.2,
+          p95_ms: 90.4,
+          p99_ms: 99.9,
+          min_ms: 10,
+          max_ms: 100,
+        },
+      ]),
+    });
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    const result = await service.latency('org', 'proj', range);
+    expect(result).toEqual({
+      range: {
+        from: range.from.toISOString(),
+        to: range.to.toISOString(),
+      },
+      samples: 5,
+      averageMs: 43,
+      p50Ms: 40,
+      p95Ms: 90,
+      p99Ms: 100,
+      minMs: 10,
+      maxMs: 100,
+    });
+  });
+
+  it('returns null latency metrics for empty datasets', async () => {
+    const prisma = readyPrisma({
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          samples: 0n,
+          avg_ms: null,
+          p50_ms: null,
+          p95_ms: null,
+          p99_ms: null,
+          min_ms: null,
+          max_ms: null,
+        },
+      ]),
+    });
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    const result = await service.latency('org', 'proj', range);
+    expect(result.samples).toBe(0);
+    expect(result.averageMs).toBeNull();
+    expect(result.p50Ms).toBeNull();
+    expect(result.p95Ms).toBeNull();
+    expect(result.p99Ms).toBeNull();
+    expect(result.minMs).toBeNull();
+    expect(result.maxMs).toBeNull();
+  });
+
+  it('maps latency trend buckets without inventing samples', async () => {
+    const prisma = readyPrisma({
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          bucket: new Date('2026-01-01T12:00:00.000Z'),
+          samples: 2n,
+          avg_ms: 20.4,
+          p50_ms: 18,
+          p95_ms: 30,
+          p99_ms: 32,
+        },
+        {
+          bucket: new Date('2026-01-01T13:00:00.000Z'),
+          samples: 0n,
+          avg_ms: null,
+          p50_ms: null,
+          p95_ms: null,
+          p99_ms: null,
+        },
+      ]),
+    });
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    const result = await service.latencyTrend('org', 'proj', range);
+    expect(result.bucketHours).toBe(1);
+    expect(result.points).toEqual([
+      {
+        timestamp: '2026-01-01T12:00:00.000Z',
+        samples: 2,
+        averageMs: 20,
+        p50Ms: 18,
+        p95Ms: 30,
+        p99Ms: 32,
+      },
+      {
+        timestamp: '2026-01-01T13:00:00.000Z',
+        samples: 0,
+        averageMs: null,
+        p50Ms: null,
+        p95Ms: null,
+        p99Ms: null,
+      },
+    ]);
+  });
+
+  it('aggregates endpoints with pagination bounds', async () => {
+    const prisma = readyPrisma({
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ total: 2n }])
+        .mockResolvedValueOnce([
+          {
+            method: 'GET',
+            path: '/v1/a',
+            total: 10n,
+            successful: 8n,
+            failed: 2n,
+            rate_limited: 1n,
+            avg_ms: 12.2,
+            p95_ms: 40.6,
+          },
+        ]),
+    });
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    const result = await service.endpoints('org', 'proj', range, 1, 20);
+    expect(result.total).toBe(2);
+    expect(result.page).toBe(1);
+    expect(result.pageSize).toBe(20);
+    expect(result.items).toEqual([
+      {
+        method: 'GET',
+        path: '/v1/a',
+        total: 10,
+        successful: 8,
+        failed: 2,
+        rateLimited: 1,
+        averageLatencyMs: 12,
+        p95LatencyMs: 41,
+      },
+    ]);
+  });
+
+  it('rejects invalid pagination query parameters', () => {
+    const service = new AnalyticsService({} as PrismaService);
+    expect(() => service.parsePage(0)).toThrow(BadRequestException);
+    expect(() => service.parsePage(1.5)).toThrow(BadRequestException);
+    expect(() => service.parsePageSize(0)).toThrow(BadRequestException);
+    expect(service.parsePageSize(250)).toBe(100);
+  });
+
+  it('isolates analytics to the requested organization project', async () => {
+    const prisma = readyPrisma({
+      project: { findFirst: jest.fn().mockResolvedValue(null) },
+      $queryRaw: jest.fn(),
+    });
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    await expect(service.latency('org-a', 'proj-b', range)).rejects.toThrow(
+      'Project not found',
+    );
+    expect(prisma.project.findFirst).toHaveBeenCalledWith({
+      where: { id: 'proj-b', organizationId: 'org-a' },
+      select: { id: true },
+    });
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
 });
