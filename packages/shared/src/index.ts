@@ -369,6 +369,54 @@ export type AnalyticsTimeseriesPoint = {
   rateLimited: number;
 };
 
+/** Latency summary for a project/date range (milliseconds). */
+export type AnalyticsLatencySummary = {
+  range: { from: string; to: string };
+  samples: number;
+  averageMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
+  minMs: number | null;
+  maxMs: number | null;
+};
+
+/** Time-bucketed latency statistics (milliseconds). */
+export type AnalyticsLatencyTrendPoint = {
+  timestamp: string;
+  samples: number;
+  averageMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
+};
+
+export type AnalyticsLatencyTrend = {
+  range: { from: string; to: string };
+  bucketHours: number;
+  points: AnalyticsLatencyTrendPoint[];
+};
+
+/** Server-side endpoint aggregation row (path + method). */
+export type AnalyticsEndpointAggregate = {
+  method: string;
+  path: string;
+  total: number;
+  successful: number;
+  failed: number;
+  rateLimited: number;
+  averageLatencyMs: number | null;
+  p95LatencyMs: number | null;
+};
+
+export type AnalyticsEndpointsPage = {
+  range: { from: string; to: string };
+  page: number;
+  pageSize: number;
+  total: number;
+  items: AnalyticsEndpointAggregate[];
+};
+
 export type AnalyticsActivityItem = {
   id: string;
   method: string;
@@ -417,6 +465,49 @@ export type ProjectWebhookDto = {
 /** Returned only from create/upsert (first time) or rotate-secret. */
 export type ProjectWebhookSecretDto = ProjectWebhookDto & {
   signingSecret: string;
+};
+
+/** One enforced rate-limit / quota window snapshot from Redis peek. */
+export type RateLimitWindowUsage = {
+  id: string;
+  limit: number;
+  used: number;
+  remaining: number;
+  windowSeconds: number;
+  resetSeconds: number;
+};
+
+/** Enriched GET /v1/api-keys/:id/usage response (backward compatible). */
+export type ApiKeyUsageDto = {
+  apiKeyId: string;
+  status: string;
+  keyPrefix?: string;
+  lastUsedAt: string | Date | null;
+  advancedSchemaReady: boolean;
+  redisAvailable: boolean;
+  policy: {
+    id: string | null;
+    source: string;
+    shortWindowSeconds: number;
+    longWindowSeconds: number;
+    burstLimit?: number | null;
+    burstWindowSeconds?: number | null;
+    quotaLimit?: number | null;
+    quotaPeriodSeconds?: number | null;
+  };
+  limits: {
+    requestsPerMinute: number;
+    requestsPerDay: number;
+    shortLimit: number;
+    longLimit: number;
+  };
+  current: {
+    minuteUsed: number;
+    minuteRemaining: number;
+    dayUsed: number;
+    dayRemaining: number;
+  };
+  windows: RateLimitWindowUsage[];
 };
 
 export type AnalyticsExportJson = {
