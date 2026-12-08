@@ -2,10 +2,10 @@
 
 **Self-hosted API gateway control plane** for teams that need API keys, advanced rate limiting, upstream proxying, and operational analytics — without a hosted SaaS bill.
 
-![RateGuard Lite Dashboard](docs/screenshots/dashboard.png)
+![RateGuard Lite product showcase](docs/screenshots/product-showcase.png)
 
 <p align="center">
-  <em>Command-center dashboard — KPI cards, multi-series traffic analytics, platform health, and recent gateway activity.</em>
+  <em>API gateway · Policy Studio · API keys · Analytics · Rate limits &amp; quotas · Upstreams · Organizations / RBAC · Webhooks · Audit logs</em>
 </p>
 
 [![CI](https://github.com/iiunusuall/rateguard-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/iiunusuall/rateguard-lite/actions/workflows/ci.yml)
@@ -35,13 +35,9 @@ Your upstream API
 Response (+ rate-limit headers + best-effort analytics event)
 ```
 
-## Feature showcase
+## Feature screenshots
 
-### Monitoring & analytics
-
-![Traffic analytics](docs/screenshots/analytics.png)
-
-<p align="center"><em>Traffic Overview — request volume, success/failure mix, exports, and recent gateway activity.</em></p>
+Individual captures from the running app for reviewers who want to inspect each surface in detail.
 
 ### Advanced Policy Studio
 
@@ -55,11 +51,47 @@ Response (+ rate-limit headers + best-effort analytics event)
 
 <p align="center"><em>Project API keys — create, revoke, and rotate keys. Raw secrets are shown once and hashed at rest.</em></p>
 
+### Dashboard & platform health
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+<p align="center"><em>Command-center dashboard — KPI cards, densified traffic timeseries, platform health, and recent activity.</em></p>
+
+### Monitoring & analytics
+
+![Traffic analytics](docs/screenshots/analytics.png)
+
+<p align="center"><em>Traffic Overview — request volume, success/failure mix, exports, and recent gateway activity.</em></p>
+
+### Rate Limit & Quota Center
+
+![Rate Limit & Quota Center](docs/screenshots/quota-center.png)
+
+<p align="center"><em>Rate Limits &amp; Quotas — live Redis usage snapshots per API key, plus historical rate-limit rejection trends (not quota fill).</em></p>
+
 ### Upstream management
 
 ![Upstreams](docs/screenshots/upstreams.png)
 
 <p align="center"><em>Upstream destinations — slug-scoped HTTPS targets for the RateGuard gateway proxy.</em></p>
+
+### Organizations & RBAC
+
+![Organizations](docs/screenshots/organizations.png)
+
+<p align="center"><em>Organization members and roles — OWNER / ADMIN / MEMBER.</em></p>
+
+### Webhooks
+
+![Webhooks](docs/screenshots/webhooks.png)
+
+<p align="center"><em>HTTPS webhook endpoints with HMAC signing for operational events.</em></p>
+
+### Audit logs
+
+![Audit logs](docs/screenshots/audit-logs.png)
+
+<p align="center"><em>Organization membership and invitation audit trail.</em></p>
 
 ## Complete feature list
 
@@ -72,6 +104,7 @@ Response (+ rate-limit headers + best-effort analytics event)
 - **Traffic & performance analytics** — volume, latency, utilization views from recorded events
 - **Endpoint & error analytics** — status-code distribution and category breakdowns
 - **API key & upstream analytics** — top keys and upstreams by recorded volume
+- **Rate Limit & Quota Center** — live Redis window/quota snapshots for project API keys, per-key usage detail, and historical gateway rejection trends (rejection rate ≠ quota fill)
 - **Organizations, projects & RBAC** — OWNER / ADMIN / MEMBER roles
 - **Webhooks** — HTTPS endpoints with HMAC signing and retries for rate-limit / upstream / gateway errors
 - **Audit logs** — organization membership and invitation audit trail
@@ -85,7 +118,8 @@ Response (+ rate-limit headers + best-effort analytics event)
 
 ### Known limitations
 
-- Endpoint analytics uses status-code totals and recent activity paths — there is **no** dedicated top-endpoints aggregation API and **no** fabricated P50/P95/P99 series.
+- Latency percentiles and endpoint aggregates require recorded `GatewayRequestEvent.latencyMs` / path+method data; empty ranges correctly return null latency metrics and empty endpoint lists.
+- Quota Center live counters are Redis snapshots for the current fixed window only — not historical quota-fill charts. Historical panels show gateway rate-limit **rejection** rates from recorded events, which are not remaining-quota percentages.
 - Billing and hosted SaaS are out of scope.
 
 See [docs/rate-limits.md](docs/rate-limits.md) and [docs/monitoring.md](docs/monitoring.md).
@@ -241,6 +275,8 @@ See [docs/rate-limits.md](docs/rate-limits.md).
 
 Project **Monitoring** shows overview, timeseries, status codes, errors, top keys/upstreams, utilization, and recent activity for `24h` / `7d` / `30d`.
 
+**Rate Limits & Quotas** (`/monitoring/quota`) shows live Redis usage for keys in the selected project and a separate historical rejection panel from gateway events. Per-key detail is available under `/monitoring/quota/keys/[apiKeyId]` and from project API key management. See [docs/monitoring.md](docs/monitoring.md#rate-limit--quota-center).
+
 **Export** downloads sanitized events:
 
 ```http
@@ -324,6 +360,6 @@ Copyright (c) 2026 RateGuard Lite contributors.
 
 ## Scope and known gaps
 
-**Included:** auth and sessions, organizations/RBAC, projects, API keys, Policy Studio (core + advanced rate-limit configuration), upstream gateway, analytics/monitoring/export, invitations and optional SMTP, project webhooks, themed responsive dashboard (EN/FA), CI/Compose hardening, and advanced rate limiting (multi-window, burst, quotas, granular rules, Redis Lua atomics, standard rate-limit headers).
+**Included:** auth and sessions, organizations/RBAC, projects, API keys, Policy Studio (core + advanced rate-limit configuration), upstream gateway, analytics/monitoring/export, Rate Limit & Quota Center (live Redis snapshots + historical rejection trends), invitations and optional SMTP, project webhooks, themed responsive dashboard (EN/FA), CI/Compose hardening, and advanced rate limiting (multi-window, burst, quotas, granular rules, Redis Lua atomics, standard rate-limit headers).
 
-**Not included:** billing and hosted SaaS remain out of scope. Some analytics surfaces are limited by available backend aggregations (no fabricated percentile or global endpoint ranking APIs).
+**Not included:** billing and hosted SaaS remain out of scope.
