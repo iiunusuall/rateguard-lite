@@ -135,6 +135,11 @@ export class AnalyticsCollector {
     return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
   }
 
+  /**
+   * Classify a failure raised by RateGuard itself. A completed upstream
+   * response uses categorizeProxiedStatus so an upstream 404 or 429 is not
+   * stored as a gateway outage or as this service's rate limiter.
+   */
   categorizeStatus(statusCode: number, rateLimited = false): GatewayEventCategory {
     if (rateLimited || statusCode === 429) {
       return GatewayEventCategory.RATE_LIMITED;
@@ -153,6 +158,17 @@ export class AnalyticsCollector {
     }
     if (statusCode >= 400) {
       return GatewayEventCategory.GATEWAY_ERROR;
+    }
+    return GatewayEventCategory.GATEWAY_ERROR;
+  }
+
+  /** The gateway reached the upstream. The status belongs to that upstream. */
+  categorizeProxiedStatus(statusCode: number): GatewayEventCategory {
+    if (statusCode >= 200 && statusCode < 400) {
+      return GatewayEventCategory.SUCCESS;
+    }
+    if (statusCode >= 400) {
+      return GatewayEventCategory.UPSTREAM_ERROR;
     }
     return GatewayEventCategory.GATEWAY_ERROR;
   }

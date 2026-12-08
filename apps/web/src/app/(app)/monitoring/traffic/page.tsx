@@ -216,6 +216,7 @@ function TrafficOverviewContent() {
                     <TableHead>{t('monitoring.time')}</TableHead>
                     <TableHead>{t('monitoring.method')}</TableHead>
                     <TableHead>{t('monitoring.path')}</TableHead>
+                    <TableHead>{t('monitoring.upstream')}</TableHead>
                     <TableHead>{t('monitoring.status')}</TableHead>
                     <TableHead>{t('monitoring.category')}</TableHead>
                     <TableHead>{t('monitoring.latency')}</TableHead>
@@ -234,6 +235,11 @@ function TrafficOverviewContent() {
                       </TableCell>
                       <TableCell>
                         <span className="ltr-isolate break-all">{item.path}</span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="ltr-isolate break-all">
+                          {item.upstream?.slug ?? item.upstreamSlug ?? '—'}
+                        </span>
                       </TableCell>
                       <TableCell>
                         <Badge

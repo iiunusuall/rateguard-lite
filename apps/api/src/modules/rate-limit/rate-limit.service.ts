@@ -515,9 +515,7 @@ export class RateLimitService {
       primaryResetSeconds: primary?.resetSeconds ?? limits.shortWindowSeconds,
       retryAfterSeconds: allowed
         ? undefined
-        : retryAfter > 0
-          ? retryAfter
-          : primary?.resetSeconds,
+        : retryAfterForDenial(usages, deniedIndex, retryAfter, primary?.resetSeconds),
       deniedBy,
       deniedWindowId,
     };
@@ -645,6 +643,29 @@ function parseExtraWindows(value: unknown): ExtraWindowConfig[] {
     });
   }
   return out.slice(0, 8);
+}
+
+/**
+ * Redis key TTL is longer than the fixed window, so it must not be sent as
+ * Retry-After. Clients wait until the denied window's bucket resets.
+ */
+function retryAfterForDenial(
+  usages: WindowUsage[],
+  deniedIndex: number,
+  redisTtlSeconds: number,
+  primaryResetSeconds: number | undefined,
+): number | undefined {
+  const denied =
+    deniedIndex >= 0 && deniedIndex < usages.length
+      ? usages[deniedIndex]
+      : undefined;
+  if (denied) {
+    return denied.resetSeconds;
+  }
+  if (redisTtlSeconds > 0) {
+    return redisTtlSeconds;
+  }
+  return primaryResetSeconds;
 }
 
 function dedupeWindows(windows: RateLimitWindowSpec[]): RateLimitWindowSpec[] {

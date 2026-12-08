@@ -163,6 +163,39 @@ describe('RateLimitService', () => {
     expect(keys.some((k) => k.includes('quota'))).toBe(true);
   });
 
+  it('uses the burst window reset instead of the Redis key TTL', async () => {
+    resetPolicySchemaCacheForTests();
+    resetAdvancedRateLimitSchemaCacheForTests();
+    prisma.$queryRawUnsafe.mockResolvedValue([]);
+    prisma.rateLimitPolicy.findFirst.mockResolvedValueOnce({
+      id: 'pol-multi',
+      projectId: 'project-1',
+      shortLimit: 10,
+      shortWindowSeconds: 60,
+      longLimit: 100,
+      longWindowSeconds: 3600,
+      extraWindows: [{ name: 'hour', limit: 50, windowSeconds: 3600 }],
+      burstLimit: 5,
+      burstWindowSeconds: 1,
+      quotaLimit: 1000,
+      quotaPeriodSeconds: 86400,
+      status: 'ACTIVE',
+      isDefault: false,
+    });
+    // denied on the burst window; Redis TTL is the inflated key expiry.
+    redis.eval.mockResolvedValue([0, 3, 61, 1, 1, 1, 5, 1]);
+
+    const decision = await service.consume(
+      { ...apiKey, policyId: 'pol-multi' },
+      { method: 'GET', path: '/v1/gateway/x', clientIp: '203.0.113.9' },
+    );
+
+    expect(decision.allowed).toBe(false);
+    expect(decision.deniedBy).toBe('burst');
+    expect(decision.deniedWindowId).toBe('burst');
+    expect(decision.retryAfterSeconds).toBe(1);
+  });
+
   it('blocks when minute limit is exceeded without counting as used beyond limit', async () => {
     redis.eval.mockResolvedValue([0, 2, 1, 'minute', 30]);
 
@@ -170,7 +203,8 @@ describe('RateLimitService', () => {
 
     expect(decision.allowed).toBe(false);
     expect(decision.deniedBy).toBe('minute');
-    expect(decision.retryAfterSeconds).toBe(30);
+    expect(decision.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(decision.retryAfterSeconds).toBeLessThanOrEqual(60);
     expect(decision.minuteRemaining).toBe(0);
     expect(decision.minuteUsed).toBe(2);
   });
@@ -182,7 +216,8 @@ describe('RateLimitService', () => {
 
     expect(decision.allowed).toBe(false);
     expect(decision.deniedBy).toBe('day');
-    expect(decision.retryAfterSeconds).toBe(1200);
+    expect(decision.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(decision.retryAfterSeconds).toBeLessThanOrEqual(86400);
   });
 
   it('fails closed with 503 in production when Redis is unavailable', async () => {

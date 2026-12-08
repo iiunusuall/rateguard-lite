@@ -37,4 +37,24 @@ describe('proxy-headers.util', () => {
     expect(filtered.connection).toBeUndefined();
     expect(filtered['transfer-encoding']).toBeUndefined();
   });
+
+  it('drops upstream rate-limit headers that would hide the gateway policy', () => {
+    const upstream = new Headers({
+      'content-type': 'application/json',
+      'x-ratelimit-limit': '3600000',
+      'x-ratelimit-remaining': '3599999',
+      'x-ratelimit-reset': '1792826636',
+      'ratelimit-limit': '100',
+      'retry-after': '30',
+      'x-request-id': 'abc',
+    });
+    const filtered = filterUpstreamResponseHeaders(upstream);
+    expect(filtered['content-type']).toBe('application/json');
+    expect(filtered['x-request-id']).toBe('abc');
+    expect(filtered['x-ratelimit-limit']).toBeUndefined();
+    expect(filtered['x-ratelimit-remaining']).toBeUndefined();
+    expect(filtered['x-ratelimit-reset']).toBeUndefined();
+    expect(filtered['ratelimit-limit']).toBeUndefined();
+    expect(filtered['retry-after']).toBeUndefined();
+  });
 });

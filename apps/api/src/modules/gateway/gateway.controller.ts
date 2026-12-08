@@ -91,7 +91,7 @@ export class GatewayController {
         method: request.method,
         path,
         statusCode: result.status,
-        category: this.analyticsCollector.categorizeStatus(result.status),
+        category: this.analyticsCollector.categorizeProxiedStatus(result.status),
         latencyMs: result.latencyMs,
         rateLimited: false,
         upstreamSlug: result.upstreamSlug,

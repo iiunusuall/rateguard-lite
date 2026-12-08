@@ -35,6 +35,21 @@ describe('AnalyticsCollector', () => {
     expect(collector.categorizeStatus(504)).toBe(
       GatewayEventCategory.UPSTREAM_ERROR,
     );
+    expect(collector.categorizeStatus(404)).toBe(
+      GatewayEventCategory.GATEWAY_ERROR,
+    );
+    expect(collector.categorizeProxiedStatus(200)).toBe(
+      GatewayEventCategory.SUCCESS,
+    );
+    expect(collector.categorizeProxiedStatus(404)).toBe(
+      GatewayEventCategory.UPSTREAM_ERROR,
+    );
+    expect(collector.categorizeProxiedStatus(429)).toBe(
+      GatewayEventCategory.UPSTREAM_ERROR,
+    );
+    expect(collector.categorizeProxiedStatus(500)).toBe(
+      GatewayEventCategory.UPSTREAM_ERROR,
+    );
   });
 
   it('best-effort records without throwing when schema is missing', async () => {
