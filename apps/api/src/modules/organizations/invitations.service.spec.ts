@@ -132,6 +132,28 @@ describe('InvitationsService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('does not map tokenHash P2002 collisions to pending-invite ConflictException', async () => {
+    const prisma = mockCreateTx({
+      createError: new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed',
+        {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: { target: ['tokenHash'] },
+        },
+      ),
+    });
+    await expect(
+      buildService(prisma).create(
+        'org',
+        'actor',
+        OrgRole.OWNER,
+        'a@b.com',
+        OrgRole.MEMBER,
+      ),
+    ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+  });
+
   it('revokes expired PENDING rows then creates a new invitation', async () => {
     const prisma = mockCreateTx({});
     const result = await buildService(prisma).create(

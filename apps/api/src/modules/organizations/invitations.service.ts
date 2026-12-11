@@ -20,6 +20,39 @@ import {
 } from './invitation.util';
 import { canInviteRole } from './membership-permissions';
 
+/** Map only the pending (org, email) unique index — not tokenHash collisions. */
+function isPendingInviteUniqueConflict(error: unknown): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== 'P2002'
+  ) {
+    return false;
+  }
+  const target = error.meta?.target;
+  if (Array.isArray(target)) {
+    const fields = target.map(String);
+    return fields.includes('organizationId') && fields.includes('email');
+  }
+  if (typeof target === 'string') {
+    return (
+      target.includes('organizationId') &&
+      target.includes('email') &&
+      !target.includes('tokenHash')
+    );
+  }
+  // Partial unique index names may appear without a field list; accept the
+  // known index name, otherwise rethrow for unexpected unique violations.
+  const metaConstraint = (error.meta as { constraint?: unknown } | undefined)
+    ?.constraint;
+  const constraint =
+    typeof metaConstraint === 'string'
+      ? metaConstraint
+      : typeof target === 'string'
+        ? target
+        : '';
+  return constraint.includes('one_pending_per_org_email');
+}
+
 @Injectable()
 export class InvitationsService {
   constructor(
@@ -129,10 +162,7 @@ export class InvitationsService {
       if (error instanceof ConflictException) {
         throw error;
       }
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
+      if (isPendingInviteUniqueConflict(error)) {
         throw new ConflictException(
           'An active invitation already exists for this email',
         );
