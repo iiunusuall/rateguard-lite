@@ -4,7 +4,9 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { FormEvent, Suspense, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
 import { login } from '@/features/auth/api';
+import { PasswordField } from '../password-field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -51,13 +53,17 @@ function LoginForm() {
     : '/register';
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('auth.signInTitle')}</CardTitle>
-        <CardDescription>{t('auth.signInDescription')}</CardDescription>
+    <Card className="rg-auth-card">
+      <CardHeader className="space-y-2 p-6 pb-4 sm:p-7 sm:pb-4">
+        <CardTitle className="text-xl sm:text-[1.35rem]">
+          {t('auth.signInTitle')}
+        </CardTitle>
+        <CardDescription className="text-[0.9375rem] leading-relaxed">
+          {t('auth.signInDescription')}
+        </CardDescription>
       </CardHeader>
-      <CardContent>
-        <form className="space-y-4" onSubmit={onSubmit}>
+      <CardContent className="p-6 pt-0 sm:p-7 sm:pt-0">
+        <form className="space-y-5" onSubmit={onSubmit}>
           <div className="space-y-2">
             <Label htmlFor="email">{t('auth.email')}</Label>
             <Input
@@ -67,38 +73,55 @@ function LoginForm() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="ltr-isolate"
+              className="h-11 ltr-isolate transition-[border-color,box-shadow] duration-[var(--motion-fast)]"
             />
           </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <Label htmlFor="password">{t('auth.password')}</Label>
+          <PasswordField
+            id="password"
+            label={t('auth.password')}
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+            trailing={
               <Link
                 href="/forgot-password"
-                className="text-xs text-primary hover:underline"
+                className="text-xs font-medium text-primary transition-colors duration-[var(--motion-fast)] hover:text-primary-hover hover:underline"
               >
                 {t('auth.forgotPassword')}
               </Link>
+            }
+          />
+          {error ? (
+            <div className="rg-auth-error" role="alert">
+              <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-danger" />
+              <p>{error}</p>
             </div>
-            <Input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="ltr-isolate"
-            />
-          </div>
-          {error ? <p className="text-sm text-danger">{error}</p> : null}
-          <Button type="submit" className="w-full" disabled={mutation.isPending}>
-            {mutation.isPending ? t('auth.signingIn') : t('auth.signIn')}
+          ) : null}
+          <Button
+            type="submit"
+            size="lg"
+            className="w-full"
+            disabled={mutation.isPending}
+          >
+            {mutation.isPending ? (
+              <>
+                <Loader2
+                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden
+                />
+                {t('auth.signingIn')}
+              </>
+            ) : (
+              t('auth.signIn')
+            )}
           </Button>
         </form>
-        <p className="mt-4 text-sm text-muted">
+        <p className="mt-6 border-t border-border pt-5 text-center text-sm text-muted">
           {t('auth.noAccount')}{' '}
-          <Link href={registerHref} className="text-primary hover:underline">
+          <Link
+            href={registerHref}
+            className="font-medium text-primary transition-colors duration-[var(--motion-fast)] hover:text-primary-hover hover:underline"
+          >
             {t('auth.register')}
           </Link>
         </p>
@@ -109,7 +132,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<p className="text-muted">…</p>}>
+    <Suspense fallback={<p className="text-sm text-muted">…</p>}>
       <LoginForm />
     </Suspense>
   );

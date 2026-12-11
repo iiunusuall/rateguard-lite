@@ -10,6 +10,11 @@ export const fa = {
   common: {
     loading: 'در حال بارگذاری…',
     loadingSession: 'در حال بارگذاری نشست…',
+    sessionUnavailableTitle: 'بارگذاری نشست ممکن نیست',
+    sessionUnavailableBody:
+      'در حال حاضر نتوانستیم نشست ورود شما را تأیید کنیم. اتصال خود را بررسی کنید و دوباره تلاش کنید.',
+    retry: 'تلاش دوباره',
+    redirectingToSignIn: 'در حال انتقال به صفحه ورود…',
     save: 'ذخیره',
     cancel: 'لغو',
     create: 'ایجاد',
@@ -130,6 +135,9 @@ export const fa = {
     createAccount: 'ایجاد حساب',
     alreadyRegistered: 'قبلاً ثبت‌نام کرده‌اید؟',
     registrationFailed: 'ثبت‌نام ناموفق بود',
+    registrationSubmittedTitle: 'مرحله بعد را بررسی کنید',
+    registrationSubmittedBody:
+      'اگر این ایمیل در دسترس باشد، حساب شما ایجاد شده است. برای ادامه وارد شوید.',
     forgotTitle: 'بازیابی رمز عبور',
     forgotDescription:
       'اگر حسابی با این ایمیل وجود داشته باشد، دستورالعمل بازنشانی پردازش می‌شود. در محیط تولید ارسال ایمیل به SMTP وابسته است.',
@@ -540,6 +548,7 @@ export const fa = {
     accountDescription:
       'ایمیل هویت ورود شماست و از اینجا قابل تغییر نیست.',
     loading: 'در حال بارگذاری پروفایل…',
+    loadFailed: 'بارگذاری پروفایل ناموفق بود.',
     email: 'ایمیل',
     name: 'نام',
     saving: 'در حال ذخیره…',

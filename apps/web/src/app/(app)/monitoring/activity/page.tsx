@@ -12,6 +12,7 @@ import {
   formatActivityApiKeyLabel,
   formatActivityUpstreamLabel,
 } from '@/features/analytics/activity-display';
+import { keepActivityPlaceholder } from '@/features/analytics/activity-placeholder';
 import { categoryLabel } from '@/features/analytics/labels';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -42,9 +43,16 @@ function ActivityCenterContent() {
     queryKey: ['analytics', 'activity', orgId, projectId, range, page],
     queryFn: () => fetchActivity(orgId, projectId, range, page),
     enabled: contextReady && analyticsAllowed,
-    // Keep the previous page visible while the next page loads so pagination
-    // does not flash the section-level skeleton / empty state.
-    placeholderData: (previous) => previous,
+    // Keep previous rows only for pagination within the same org/project/range
+    // (RG-2026-09). Cross-tenant or filter changes must not reuse stale rows.
+    placeholderData: (previous, previousQuery) =>
+      keepActivityPlaceholder({
+        previousData: previous,
+        previousQueryKey: previousQuery?.queryKey,
+        orgId,
+        projectId,
+        range,
+      }),
   });
 
   const schemaMissing =

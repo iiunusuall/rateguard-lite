@@ -8,6 +8,11 @@ export const en = {
   common: {
     loading: 'Loading…',
     loadingSession: 'Loading session…',
+    sessionUnavailableTitle: 'Unable to load session',
+    sessionUnavailableBody:
+      'We could not verify your signed-in session right now. Check your connection and try again.',
+    retry: 'Retry',
+    redirectingToSignIn: 'Redirecting to sign in…',
     save: 'Save',
     cancel: 'Cancel',
     create: 'Create',
@@ -126,6 +131,9 @@ export const en = {
     createAccount: 'Create account',
     alreadyRegistered: 'Already registered?',
     registrationFailed: 'Registration failed',
+    registrationSubmittedTitle: 'Check your next step',
+    registrationSubmittedBody:
+      'If this email is available, your account was created. Sign in to continue.',
     forgotTitle: 'Forgot password',
     forgotDescription:
       'If an account exists, password reset instructions will be processed. Production delivery uses configured SMTP.',
@@ -533,6 +541,7 @@ export const en = {
     accountDescription:
       'Email is your login identity and cannot be changed here.',
     loading: 'Loading profile…',
+    loadFailed: 'Failed to load profile.',
     email: 'Email',
     name: 'Name',
     saving: 'Saving…',

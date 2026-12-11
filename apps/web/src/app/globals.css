@@ -264,6 +264,144 @@ html[lang='fa'] body {
   background: var(--auth-gradient);
 }
 
+/* Auth frame — login / register / related auth routes */
+.rg-auth-frame {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  overflow-x: hidden;
+  background: var(--auth-gradient);
+}
+
+.rg-auth-frame::before,
+.rg-auth-frame::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  z-index: 0;
+  border-radius: 9999px;
+  filter: blur(48px);
+  opacity: 0.55;
+}
+
+.rg-auth-frame::before {
+  inset-inline-start: -8rem;
+  top: -6rem;
+  width: 22rem;
+  height: 22rem;
+  background: color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.rg-auth-frame::after {
+  inset-inline-end: -6rem;
+  bottom: -4rem;
+  width: 18rem;
+  height: 18rem;
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+}
+
+.dark .rg-auth-frame::before {
+  opacity: 0.35;
+}
+
+.dark .rg-auth-frame::after {
+  opacity: 0.22;
+}
+
+.rg-auth-frame-inner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-height: 100vh;
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .rg-auth-frame-inner {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  }
+}
+
+.rg-auth-brand-panel {
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 2.5rem 2.75rem;
+  border-inline-end: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background:
+    linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--primary-soft) 70%, transparent) 0%,
+      transparent 55%
+    ),
+    color-mix(in srgb, var(--surface) 42%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+@media (min-width: 1024px) {
+  .rg-auth-brand-panel {
+    display: flex;
+  }
+}
+
+.rg-auth-form-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 1.5rem 1rem 2rem;
+}
+
+@media (min-width: 640px) {
+  .rg-auth-form-panel {
+    padding: 2rem 1.5rem 2.5rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .rg-auth-form-panel {
+    padding: 2.5rem 2.75rem;
+  }
+}
+
+.rg-auth-form-stage {
+  width: 100%;
+  max-width: 26rem;
+  margin-inline: auto;
+  animation: rg-fade-in var(--motion-base) ease;
+}
+
+.rg-auth-card {
+  border-color: color-mix(in srgb, var(--border) 88%, var(--primary) 12%);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(8px);
+  transition:
+    border-color var(--motion-base) ease,
+    box-shadow var(--motion-base) ease,
+    transform var(--motion-base) ease;
+}
+
+.rg-auth-card:focus-within {
+  border-color: color-mix(in srgb, var(--border-strong) 70%, var(--primary) 30%);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.rg-auth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: var(--danger-soft);
+  padding: 0.7rem 0.8rem;
+  color: var(--danger);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
 .rg-range-group {
   display: inline-flex;
   max-width: 100%;

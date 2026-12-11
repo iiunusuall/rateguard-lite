@@ -14,10 +14,18 @@ function applyDocumentLocale(locale: Locale) {
   root.dataset.locale = locale;
 }
 
+type MemoryLocalStorage = {
+  store: Record<string, string>;
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  clear(): void;
+};
+
 describe('locale runtime behavior', () => {
   beforeEach(() => {
-    vi.stubGlobal('localStorage', {
-      store: {} as Record<string, string>,
+    const memory: MemoryLocalStorage = {
+      store: {},
       getItem(key: string) {
         return this.store[key] ?? null;
       },
@@ -30,7 +38,8 @@ describe('locale runtime behavior', () => {
       clear() {
         this.store = {};
       },
-    });
+    };
+    vi.stubGlobal('localStorage', memory);
     document.documentElement.lang = 'en';
     document.documentElement.dir = 'ltr';
     delete document.documentElement.dataset.locale;

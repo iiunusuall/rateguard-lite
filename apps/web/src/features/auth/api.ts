@@ -1,4 +1,5 @@
 import type {
+  AuthRegisterResponse,
   AuthSessionResponse,
   ForgotPasswordResponse,
   UserProfile,
@@ -10,7 +11,7 @@ export function register(input: {
   password: string;
   name?: string;
 }) {
-  return apiFetch<AuthSessionResponse>('/v1/auth/register', {
+  return apiFetch<AuthRegisterResponse>('/v1/auth/register', {
     method: 'POST',
     body: input,
   });

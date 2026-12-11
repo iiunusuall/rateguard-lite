@@ -37,6 +37,10 @@ import {
 import { cn } from '@/lib/utils';
 import { ApiError } from '@/lib/api';
 import { useI18n } from '@/i18n/provider';
+import {
+  resolveSessionShellState,
+  sessionErrorStatus,
+} from '@/components/layout/session-shell-state';
 
 type NavItem = {
   href: string;
@@ -148,6 +152,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     retry: false,
   });
 
+  const sessionState = resolveSessionShellState({
+    isPending: sessionQuery.isPending,
+    isFetching: sessionQuery.isFetching,
+    hasData: Boolean(sessionQuery.data),
+    errorStatus: sessionErrorStatus(sessionQuery.error),
+  });
+
   useEffect(() => {
     if (
       sessionQuery.error instanceof ApiError &&
@@ -170,10 +181,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     },
   });
 
-  if (sessionQuery.isLoading) {
+  if (sessionState === 'loading' || sessionState === 'redirecting') {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-muted">
-        {t('common.loadingSession')}
+        {sessionState === 'redirecting'
+          ? t('common.redirectingToSignIn')
+          : t('common.loadingSession')}
+      </div>
+    );
+  }
+
+  if (sessionState === 'error') {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-4 text-center">
+        <div className="max-w-md space-y-2">
+          <p className="text-base font-semibold text-foreground">
+            {t('common.sessionUnavailableTitle')}
+          </p>
+          <p className="text-sm text-muted">
+            {t('common.sessionUnavailableBody')}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => void sessionQuery.refetch()}
+          disabled={sessionQuery.isFetching}
+        >
+          {sessionQuery.isFetching
+            ? t('common.loadingSession')
+            : t('common.retry')}
+        </Button>
       </div>
     );
   }
