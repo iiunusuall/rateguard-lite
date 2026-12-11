@@ -9,6 +9,11 @@ import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RedisService } from '../src/redis/redis.service';
+import { GENERIC_REGISTER_MESSAGE } from '../src/modules/auth/auth.service';
+import {
+  TOKEN_RESPONSE_BEARER,
+  TOKEN_RESPONSE_HEADER,
+} from '../src/common/auth/session-cookie';
 
 describe('RateGuard Lite (e2e)', () => {
   let app: INestApplication<App>;
@@ -23,6 +28,57 @@ describe('RateGuard Lite (e2e)', () => {
   const createdUserEmails = new Set<string>();
   const createdApiKeyIds = new Set<string>();
   const createdOrgIds = new Set<string>();
+
+  /** Opt-in header so login returns accessToken for API/Bearer e2e clients. */
+  const bearerTokenHeader = {
+    [TOKEN_RESPONSE_HEADER]: TOKEN_RESPONSE_BEARER,
+  };
+
+  async function registerNeutral(
+    email: string,
+    password: string,
+    name?: string,
+  ) {
+    const res = await request(app.getHttpServer())
+      .post('/v1/auth/register')
+      .send({ email, password, ...(name ? { name } : {}) });
+    expect([200, 201]).toContain(res.status);
+    expect(res.body).toEqual({ message: GENERIC_REGISTER_MESSAGE });
+    expect(res.body.accessToken).toBeUndefined();
+    expect(res.body.user).toBeUndefined();
+    createdUserEmails.add(email);
+    return res;
+  }
+
+  async function loginBearer(email: string, password: string): Promise<string> {
+    const res = await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .set(bearerTokenHeader)
+      .send({ email, password });
+    expect([200, 201]).toContain(res.status);
+    expect(typeof res.body.accessToken).toBe('string');
+    expect(String(res.body.accessToken).length).toBeGreaterThan(10);
+    return res.body.accessToken as string;
+  }
+
+  async function registerAndLoginBearer(
+    email: string,
+    password: string,
+    name?: string,
+  ): Promise<string> {
+    await registerNeutral(email, password, name);
+    return loginBearer(email, password);
+  }
+
+  async function trackPersonalOrgs(token: string): Promise<void> {
+    const orgs = await request(app.getHttpServer())
+      .get('/v1/organizations')
+      .set('Authorization', `Bearer ${token}`);
+    expect(orgs.status).toBe(200);
+    for (const org of orgs.body as Array<{ id: string }>) {
+      createdOrgIds.add(org.id);
+    }
+  }
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -200,39 +256,40 @@ describe('RateGuard Lite (e2e)', () => {
     let orgId = '';
     let projectId = '';
 
-    it('registers with cookie session, org RBAC, key lifecycle, and rate limit', async () => {
+    it('registers then logs in for org RBAC, key lifecycle, and rate limit', async () => {
       expect(infrastructureReady).toBe(true);
 
-      const register = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email, password, name: 'E2E User' });
-      expect([200, 201]).toContain(register.status);
-      createdUserEmails.add(email);
-      accessToken = register.body.accessToken;
-      expect(accessToken).toBeDefined();
-      expect(register.headers['set-cookie']).toBeDefined();
+      const register = await registerNeutral(email, password, 'E2E User');
+      // Registration must not authenticate: no bearer token, and /me stays 401.
+      expect(register.body.accessToken).toBeUndefined();
+      const meBeforeLogin = await request(app.getHttpServer()).get(
+        '/v1/auth/me',
+      );
+      expect(meBeforeLogin.status).toBe(401);
 
-      const cookieHeader = (
-        register.headers['set-cookie'] as string[] | undefined
-      )?.[0];
+      const duplicate = await registerNeutral(email, password);
+      expect(duplicate.body).toEqual({ message: GENERIC_REGISTER_MESSAGE });
+
+      // Cookie-session login (default browser contract): body omits accessToken.
+      const cookieLogin = await request(app.getHttpServer())
+        .post('/v1/auth/login')
+        .send({ email, password });
+      expect([200, 201]).toContain(cookieLogin.status);
+      expect(cookieLogin.body.accessToken).toBeUndefined();
+      expect(cookieLogin.body.user.email).toBe(email);
+      const setCookieHeader = cookieLogin.headers['set-cookie'];
+      const cookieHeader = Array.isArray(setCookieHeader)
+        ? setCookieHeader[0]
+        : setCookieHeader;
       expect(cookieHeader).toContain('rg_session=');
-
       const meViaCookie = await request(app.getHttpServer())
         .get('/v1/auth/me')
         .set('Cookie', cookieHeader ?? '');
       expect(meViaCookie.status).toBe(200);
       expect(meViaCookie.body.user.email).toBe(email);
 
-      const duplicate = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email, password });
-      expect(duplicate.status).toBe(409);
-
-      const login = await request(app.getHttpServer())
-        .post('/v1/auth/login')
-        .send({ email, password });
-      expect([200, 201]).toContain(login.status);
-      accessToken = login.body.accessToken;
+      // Bearer opt-in login for remaining API flows in this suite.
+      accessToken = await loginBearer(email, password);
 
       const orgs = await request(app.getHttpServer())
         .get('/v1/organizations')
@@ -250,21 +307,15 @@ describe('RateGuard Lite (e2e)', () => {
       projectId = projects.body[0].id as string;
 
       const outsiderEmail = `outsider-${Date.now()}@e2e.rateguard.test`;
-      const outsider = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: outsiderEmail, password });
-      expect([200, 201]).toContain(outsider.status);
-      createdUserEmails.add(outsiderEmail);
-      const outsiderOrgs = await request(app.getHttpServer())
-        .get('/v1/organizations')
-        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
-      for (const org of outsiderOrgs.body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const outsiderToken = await registerAndLoginBearer(
+        outsiderEmail,
+        password,
+      );
+      await trackPersonalOrgs(outsiderToken);
 
       const forbidden = await request(app.getHttpServer())
         .get(`/v1/organizations/${orgId}`)
-        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+        .set('Authorization', `Bearer ${outsiderToken}`);
       expect(forbidden.status).toBe(403);
 
       const created = await request(app.getHttpServer())
@@ -444,7 +495,7 @@ describe('RateGuard Lite (e2e)', () => {
 
       const outsiderForbiddenPolicy = await request(app.getHttpServer())
         .get(`/v1/organizations/${orgId}/projects/${projectId}/policies`)
-        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+        .set('Authorization', `Bearer ${outsiderToken}`);
       expect(outsiderForbiddenPolicy.status).toBe(403);
     });
 
@@ -452,19 +503,11 @@ describe('RateGuard Lite (e2e)', () => {
       expect(infrastructureReady).toBe(true);
 
       const concurrentEmail = `concurrent-${Date.now()}@e2e.rateguard.test`;
-      const register = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: concurrentEmail, password: 'password123' });
-      expect([200, 201]).toContain(register.status);
-      createdUserEmails.add(concurrentEmail);
-      const token = register.body.accessToken as string;
-
-      const orgs = await request(app.getHttpServer())
-        .get('/v1/organizations')
-        .set('Authorization', `Bearer ${token}`);
-      for (const org of orgs.body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const token = await registerAndLoginBearer(
+        concurrentEmail,
+        'password123',
+      );
+      await trackPersonalOrgs(token);
 
       const created = await request(app.getHttpServer())
         .post('/v1/api-keys')
@@ -553,12 +596,11 @@ describe('RateGuard Lite (e2e)', () => {
 
       const email = `gw-${Date.now()}@e2e.rateguard.test`;
       const password = 'password123';
-      const register = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email, password, name: 'Gateway User' });
-      expect([200, 201]).toContain(register.status);
-      createdUserEmails.add(email);
-      const token = register.body.accessToken as string;
+      const token = await registerAndLoginBearer(
+        email,
+        password,
+        'Gateway User',
+      );
 
       const orgs = await request(app.getHttpServer())
         .get('/v1/organizations')
@@ -589,20 +631,14 @@ describe('RateGuard Lite (e2e)', () => {
       expect(upstream.body.baseUrl).toContain('127.0.0.1');
 
       const outsiderEmail = `gw-out-${Date.now()}@e2e.rateguard.test`;
-      const outsider = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: outsiderEmail, password });
-      expect([200, 201]).toContain(outsider.status);
-      createdUserEmails.add(outsiderEmail);
-      const outsiderOrgs = await request(app.getHttpServer())
-        .get('/v1/organizations')
-        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
-      for (const org of outsiderOrgs.body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const outsiderToken = await registerAndLoginBearer(
+        outsiderEmail,
+        password,
+      );
+      await trackPersonalOrgs(outsiderToken);
       const crossTenant = await request(app.getHttpServer())
         .get(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
-        .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+        .set('Authorization', `Bearer ${outsiderToken}`);
       expect(crossTenant.status).toBe(403);
 
       const otherProject = await request(app.getHttpServer())
@@ -780,12 +816,11 @@ describe('RateGuard Lite (e2e)', () => {
 
       const password = 'password123';
       const email = `analytics-${Date.now()}@e2e.rateguard.test`;
-      const registered = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email, password, name: 'Analytics User' });
-      expect([200, 201]).toContain(registered.status);
-      createdUserEmails.add(email);
-      const token = registered.body.accessToken as string;
+      const token = await registerAndLoginBearer(
+        email,
+        password,
+        'Analytics User',
+      );
 
       const orgs = await request(app.getHttpServer())
         .get('/v1/organizations')
@@ -1161,25 +1196,19 @@ describe('RateGuard Lite (e2e)', () => {
         expect(exportBadFormat.status).toBe(400);
 
         const outsiderEmail = `analytics-out-${Date.now()}@e2e.rateguard.test`;
-        const outsider = await request(app.getHttpServer())
-          .post('/v1/auth/register')
-          .send({ email: outsiderEmail, password });
-        expect([200, 201]).toContain(outsider.status);
-        createdUserEmails.add(outsiderEmail);
-        const outsiderOrgs = await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${outsider.body.accessToken}`);
-        for (const org of outsiderOrgs.body as Array<{ id: string }>) {
-          createdOrgIds.add(org.id);
-        }
+        const outsiderToken = await registerAndLoginBearer(
+          outsiderEmail,
+          password,
+        );
+        await trackPersonalOrgs(outsiderToken);
         const crossTenant = await request(app.getHttpServer())
           .get(`${base}/overview?range=24h`)
-          .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+          .set('Authorization', `Bearer ${outsiderToken}`);
         expect(crossTenant.status).toBe(403);
 
         const crossTenantExport = await request(app.getHttpServer())
           .get(`${base}/export?format=json&range=24h`)
-          .set('Authorization', `Bearer ${outsider.body.accessToken}`);
+          .set('Authorization', `Bearer ${outsiderToken}`);
         expect(crossTenantExport.status).toBe(403);
 
         const unauth = await request(app.getHttpServer()).get(
@@ -1194,17 +1223,8 @@ describe('RateGuard Lite (e2e)', () => {
 
         // MEMBER (and by policy BILLING) cannot access analytics or export.
         const memberEmail = `analytics-member-${Date.now()}@e2e.rateguard.test`;
-        const memberRegister = await request(app.getHttpServer())
-          .post('/v1/auth/register')
-          .send({ email: memberEmail, password });
-        expect([200, 201]).toContain(memberRegister.status);
-        createdUserEmails.add(memberEmail);
-        const memberOrgs = await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${memberRegister.body.accessToken}`);
-        for (const org of memberOrgs.body as Array<{ id: string }>) {
-          createdOrgIds.add(org.id);
-        }
+        const memberToken = await registerAndLoginBearer(memberEmail, password);
+        await trackPersonalOrgs(memberToken);
         const addMember = await request(app.getHttpServer())
           .post(`/v1/organizations/${orgId}/members`)
           .set('Authorization', `Bearer ${token}`)
@@ -1213,25 +1233,19 @@ describe('RateGuard Lite (e2e)', () => {
 
         const memberDeniedOverview = await request(app.getHttpServer())
           .get(`${base}/overview?range=24h`)
-          .set(
-            'Authorization',
-            `Bearer ${memberRegister.body.accessToken}`,
-          );
+          .set('Authorization', `Bearer ${memberToken}`);
         expect(memberDeniedOverview.status).toBe(403);
 
         const memberDeniedUsageOverview = await request(app.getHttpServer())
           .get(
             `/v1/organizations/${orgId}/projects/${projectId}/usage/overview`,
           )
-          .set('Authorization', `Bearer ${memberRegister.body.accessToken}`);
+          .set('Authorization', `Bearer ${memberToken}`);
         expect(memberDeniedUsageOverview.status).toBe(403);
 
         const memberDeniedExport = await request(app.getHttpServer())
           .get(`${base}/export?format=json&range=24h`)
-          .set(
-            'Authorization',
-            `Bearer ${memberRegister.body.accessToken}`,
-          );
+          .set('Authorization', `Bearer ${memberToken}`);
         expect(memberDeniedExport.status).toBe(403);
 
         const ownerStillAllowed = await request(app.getHttpServer())
@@ -1259,12 +1273,11 @@ describe('RateGuard Lite (e2e)', () => {
       const adminEmail = `invite-admin-${marker}@e2e.rateguard.test`;
       const memberEmail = `invite-member-${marker}@e2e.rateguard.test`;
 
-      const ownerReg = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: ownerEmail, password, name: 'Owner' });
-      expect([200, 201]).toContain(ownerReg.status);
-      createdUserEmails.add(ownerEmail);
-      const ownerToken = ownerReg.body.accessToken as string;
+      const ownerToken = await registerAndLoginBearer(
+        ownerEmail,
+        password,
+        'Owner',
+      );
 
       const orgs = await request(app.getHttpServer())
         .get('/v1/organizations')
@@ -1322,36 +1335,19 @@ describe('RateGuard Lite (e2e)', () => {
       expect(listed.body[0]).not.toHaveProperty('token');
       expect(JSON.stringify(listed.body)).not.toContain(invite.body.token);
 
-      const inviteeReg = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: inviteeEmail, password, name: 'Invitee' });
-      expect([200, 201]).toContain(inviteeReg.status);
-      createdUserEmails.add(inviteeEmail);
-      const inviteeToken = inviteeReg.body.accessToken as string;
-      for (const org of (
-        await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${inviteeToken}`)
-      ).body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const inviteeToken = await registerAndLoginBearer(
+        inviteeEmail,
+        password,
+        'Invitee',
+      );
+      await trackPersonalOrgs(inviteeToken);
 
-      const wrongReg = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: wrongEmail, password });
-      expect([200, 201]).toContain(wrongReg.status);
-      createdUserEmails.add(wrongEmail);
-      for (const org of (
-        await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${wrongReg.body.accessToken}`)
-      ).body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const wrongToken = await registerAndLoginBearer(wrongEmail, password);
+      await trackPersonalOrgs(wrongToken);
 
       const mismatch = await request(app.getHttpServer())
         .post('/v1/invitations/accept')
-        .set('Authorization', `Bearer ${wrongReg.body.accessToken}`)
+        .set('Authorization', `Bearer ${wrongToken}`)
         .send({ token: invite.body.token });
       expect(mismatch.status).toBe(403);
 
@@ -1367,26 +1363,16 @@ describe('RateGuard Lite (e2e)', () => {
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ email: raceEmail, role: 'MEMBER' });
       expect([200, 201]).toContain(raceInvite.status);
-      const raceReg = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: raceEmail, password });
-      expect([200, 201]).toContain(raceReg.status);
-      createdUserEmails.add(raceEmail);
-      for (const org of (
-        await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${raceReg.body.accessToken}`)
-      ).body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const raceToken = await registerAndLoginBearer(raceEmail, password);
+      await trackPersonalOrgs(raceToken);
       const raceResults = await Promise.all([
         request(app.getHttpServer())
           .post('/v1/invitations/accept')
-          .set('Authorization', `Bearer ${raceReg.body.accessToken}`)
+          .set('Authorization', `Bearer ${raceToken}`)
           .send({ token: raceInvite.body.token }),
         request(app.getHttpServer())
           .post('/v1/invitations/accept')
-          .set('Authorization', `Bearer ${raceReg.body.accessToken}`)
+          .set('Authorization', `Bearer ${raceToken}`)
           .send({ token: raceInvite.body.token }),
       ]);
       const raceOk = raceResults.filter((r) => [200, 201].includes(r.status));
@@ -1423,21 +1409,11 @@ describe('RateGuard Lite (e2e)', () => {
         data: { expiresAt: new Date(Date.now() - 60_000) },
       });
       const expiredEmail = concurrentInvite.body.email as string;
-      const expiredUser = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: expiredEmail, password });
-      expect([200, 201]).toContain(expiredUser.status);
-      createdUserEmails.add(expiredEmail);
-      for (const org of (
-        await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${expiredUser.body.accessToken}`)
-      ).body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const expiredToken = await registerAndLoginBearer(expiredEmail, password);
+      await trackPersonalOrgs(expiredToken);
       const expiredAccept = await request(app.getHttpServer())
         .post('/v1/invitations/accept')
-        .set('Authorization', `Bearer ${expiredUser.body.accessToken}`)
+        .set('Authorization', `Bearer ${expiredToken}`)
         .send({ token: concurrentInvite.body.token });
       expect(expiredAccept.status).toBe(400);
 
@@ -1456,21 +1432,11 @@ describe('RateGuard Lite (e2e)', () => {
         .set('Authorization', `Bearer ${ownerToken}`);
       expect([200, 201]).toContain(revoked.status);
       const revokeEmail = revokeInvite.body.email as string;
-      const revokeUser = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: revokeEmail, password });
-      expect([200, 201]).toContain(revokeUser.status);
-      createdUserEmails.add(revokeEmail);
-      for (const org of (
-        await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${revokeUser.body.accessToken}`)
-      ).body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const revokeToken = await registerAndLoginBearer(revokeEmail, password);
+      await trackPersonalOrgs(revokeToken);
       const revokedAccept = await request(app.getHttpServer())
         .post('/v1/invitations/accept')
-        .set('Authorization', `Bearer ${revokeUser.body.accessToken}`)
+        .set('Authorization', `Bearer ${revokeToken}`)
         .send({ token: revokeInvite.body.token });
       expect([400, 404]).toContain(revokedAccept.status);
 
@@ -1535,24 +1501,17 @@ describe('RateGuard Lite (e2e)', () => {
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ email: memberEmail, role: 'MEMBER' });
       expect([200, 201]).toContain(memberInvite.status);
-      const memberReg = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: memberEmail, password, name: 'Member' });
-      expect([200, 201]).toContain(memberReg.status);
-      createdUserEmails.add(memberEmail);
-      for (const org of (
-        await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${memberReg.body.accessToken}`)
-      ).body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const memberToken = await registerAndLoginBearer(
+        memberEmail,
+        password,
+        'Member',
+      );
+      await trackPersonalOrgs(memberToken);
       const memberAccept = await request(app.getHttpServer())
         .post('/v1/invitations/accept')
-        .set('Authorization', `Bearer ${memberReg.body.accessToken}`)
+        .set('Authorization', `Bearer ${memberToken}`)
         .send({ token: memberInvite.body.token });
       expect([200, 201]).toContain(memberAccept.status);
-      const memberToken = memberReg.body.accessToken as string;
 
       const memberCannotInvite = await request(app.getHttpServer())
         .post(`/v1/organizations/${orgId}/invitations`)
@@ -1570,24 +1529,17 @@ describe('RateGuard Lite (e2e)', () => {
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ email: adminEmail, role: 'ADMIN' });
       expect([200, 201]).toContain(adminInvite.status);
-      const adminReg = await request(app.getHttpServer())
-        .post('/v1/auth/register')
-        .send({ email: adminEmail, password, name: 'Admin' });
-      expect([200, 201]).toContain(adminReg.status);
-      createdUserEmails.add(adminEmail);
-      for (const org of (
-        await request(app.getHttpServer())
-          .get('/v1/organizations')
-          .set('Authorization', `Bearer ${adminReg.body.accessToken}`)
-      ).body as Array<{ id: string }>) {
-        createdOrgIds.add(org.id);
-      }
+      const adminToken = await registerAndLoginBearer(
+        adminEmail,
+        password,
+        'Admin',
+      );
+      await trackPersonalOrgs(adminToken);
       const adminAccept = await request(app.getHttpServer())
         .post('/v1/invitations/accept')
-        .set('Authorization', `Bearer ${adminReg.body.accessToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ token: adminInvite.body.token });
       expect([200, 201]).toContain(adminAccept.status);
-      const adminToken = adminReg.body.accessToken as string;
 
       const adminInviteAdmin = await request(app.getHttpServer())
         .post(`/v1/organizations/${orgId}/invitations`)
@@ -1639,18 +1591,18 @@ describe('RateGuard Lite (e2e)', () => {
 
       const outsider = await request(app.getHttpServer())
         .get(`/v1/organizations/${orgId}/invitations`)
-        .set('Authorization', `Bearer ${wrongReg.body.accessToken}`);
+        .set('Authorization', `Bearer ${wrongToken}`);
       expect(outsider.status).toBe(403);
 
       const outsiderAudit = await request(app.getHttpServer())
         .get(`/v1/organizations/${orgId}/audit-logs`)
-        .set('Authorization', `Bearer ${wrongReg.body.accessToken}`);
+        .set('Authorization', `Bearer ${wrongToken}`);
       expect(outsiderAudit.status).toBe(403);
 
       const otherOrgId = (
         await request(app.getHttpServer())
           .get('/v1/organizations')
-          .set('Authorization', `Bearer ${wrongReg.body.accessToken}`)
+          .set('Authorization', `Bearer ${wrongToken}`)
       ).body[0].id as string;
       const crossTenantAudit = await request(app.getHttpServer())
         .get(`/v1/organizations/${otherOrgId}/audit-logs`)
