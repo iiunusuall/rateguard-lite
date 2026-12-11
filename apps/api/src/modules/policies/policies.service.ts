@@ -41,43 +41,48 @@ export class PoliciesService {
       );
     }
 
-    const policy = await this.prisma.$transaction(async (tx) => {
-      if (makeDefault) {
-        await tx.rateLimitPolicy.updateMany({
+    let policy;
+    try {
+      policy = await this.prisma.$transaction(async (tx) => {
+        if (makeDefault) {
+          await tx.rateLimitPolicy.updateMany({
+            where: { projectId, isDefault: true },
+            data: { isDefault: false },
+          });
+        }
+
+        const existingDefault = await tx.rateLimitPolicy.findFirst({
           where: { projectId, isDefault: true },
-          data: { isDefault: false },
+          select: { id: true },
         });
-      }
 
-      const existingDefault = await tx.rateLimitPolicy.findFirst({
-        where: { projectId, isDefault: true },
-        select: { id: true },
+        return tx.rateLimitPolicy.create({
+          data: {
+            projectId,
+            name: dto.name.trim(),
+            description: dto.description?.trim() || null,
+            shortLimit: dto.shortLimit,
+            shortWindowSeconds: dto.shortWindowSeconds,
+            longLimit: dto.longLimit,
+            longWindowSeconds: dto.longWindowSeconds,
+            status: PolicyStatus.ACTIVE,
+            isDefault: makeDefault || !existingDefault,
+            ...(advanced
+              ? {
+                  extraWindows: this.toExtraWindowsJson(dto.extraWindows),
+                  burstLimit: dto.burstLimit ?? null,
+                  burstWindowSeconds: dto.burstWindowSeconds ?? null,
+                  quotaLimit: dto.quotaLimit ?? null,
+                  quotaPeriodSeconds: dto.quotaPeriodSeconds ?? null,
+                }
+              : {}),
+          },
+          select: policySelect(advanced),
+        });
       });
-
-      return tx.rateLimitPolicy.create({
-        data: {
-          projectId,
-          name: dto.name.trim(),
-          description: dto.description?.trim() || null,
-          shortLimit: dto.shortLimit,
-          shortWindowSeconds: dto.shortWindowSeconds,
-          longLimit: dto.longLimit,
-          longWindowSeconds: dto.longWindowSeconds,
-          status: PolicyStatus.ACTIVE,
-          isDefault: makeDefault || !existingDefault,
-          ...(advanced
-            ? {
-                extraWindows: this.toExtraWindowsJson(dto.extraWindows),
-                burstLimit: dto.burstLimit ?? null,
-                burstWindowSeconds: dto.burstWindowSeconds ?? null,
-                quotaLimit: dto.quotaLimit ?? null,
-                quotaPeriodSeconds: dto.quotaPeriodSeconds ?? null,
-              }
-            : {}),
-        },
-        select: policySelect(advanced),
-      });
-    });
+    } catch (error: unknown) {
+      this.rethrowDefaultPolicyUniqueConflict(error);
+    }
 
     await this.auditService.write({
       action: 'POLICY_CREATED',
@@ -393,17 +398,21 @@ export class PoliciesService {
     }
 
     const advanced = await isAdvancedRateLimitSchemaReady(this.prisma);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.rateLimitPolicy.updateMany({
-        where: { projectId, isDefault: true },
-        data: { isDefault: false },
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.rateLimitPolicy.updateMany({
+          where: { projectId, isDefault: true },
+          data: { isDefault: false },
+        });
+        await tx.rateLimitPolicy.update({
+          where: { id: policyId },
+          data: { isDefault: true },
+          select: policySelect(advanced),
+        });
       });
-      await tx.rateLimitPolicy.update({
-        where: { id: policyId },
-        data: { isDefault: true },
-        select: policySelect(advanced),
-      });
-    });
+    } catch (error: unknown) {
+      this.rethrowDefaultPolicyUniqueConflict(error);
+    }
 
     await this.auditService.write({
       action: 'POLICY_SET_DEFAULT',
@@ -442,6 +451,18 @@ export class PoliciesService {
     });
 
     return { message: 'Policy deleted' };
+  }
+
+  private rethrowDefaultPolicyUniqueConflict(error: unknown): never {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      throw new ConflictException(
+        'Another default policy already exists for this project. Retry or set the default explicitly.',
+      );
+    }
+    throw error;
   }
 
   private async assertProjectInOrg(orgId: string, projectId: string) {

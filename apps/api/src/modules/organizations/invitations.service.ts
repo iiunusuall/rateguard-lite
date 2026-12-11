@@ -6,14 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InvitationStatus, OrgRole } from '@prisma/client';
+import { InvitationStatus, OrgRole, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
-import type {
-  EmailDeliveryResult,
-  MailLocale,
-} from '../mail/mail.types';
+import type { EmailDeliveryResult, MailLocale } from '../mail/mail.types';
 import {
   buildInviteUrl,
   generateInvitationToken,
@@ -58,20 +55,8 @@ export class InvitationsService {
       },
     });
     if (existingMember) {
-      throw new ConflictException('User is already a member of this organization');
-    }
-
-    const pending = await this.prisma.organizationInvitation.findFirst({
-      where: {
-        organizationId: orgId,
-        email,
-        status: InvitationStatus.PENDING,
-        expiresAt: { gt: new Date() },
-      },
-    });
-    if (pending) {
       throw new ConflictException(
-        'An active invitation already exists for this email',
+        'User is already a member of this organization',
       );
     }
 
@@ -85,26 +70,75 @@ export class InvitationsService {
 
     const rawToken = generateInvitationToken();
     const tokenHash = hashInvitationToken(rawToken);
-    const expiresDays =
-      this.config.get<number>('invitations.expiresDays') ?? 7;
+    const expiresDays = this.config.get<number>('invitations.expiresDays') ?? 7;
     const expiresAt = new Date(
       Date.now() + Math.max(expiresDays, 1) * 24 * 60 * 60 * 1000,
     );
 
-    const invitation = await this.prisma.organizationInvitation.create({
-      data: {
-        organizationId: orgId,
-        email,
-        role,
-        tokenHash,
-        status: InvitationStatus.PENDING,
-        invitedByUserId: actorUserId,
-        expiresAt,
-      },
-      include: {
-        invitedBy: { select: { id: true, email: true, name: true } },
-      },
-    });
+    // One PENDING row per (org, email) is enforced by a partial unique index
+    // (RG-2026-12). Revoke expired PENDING rows first so a legitimate re-invite
+    // after expiry is not blocked by the uniqueness constraint.
+    let invitation;
+    try {
+      invitation = await this.prisma.$transaction(async (tx) => {
+        const now = new Date();
+        await tx.organizationInvitation.updateMany({
+          where: {
+            organizationId: orgId,
+            email,
+            status: InvitationStatus.PENDING,
+            expiresAt: { lte: now },
+          },
+          data: {
+            status: InvitationStatus.REVOKED,
+            revokedAt: now,
+          },
+        });
+
+        const activePending = await tx.organizationInvitation.findFirst({
+          where: {
+            organizationId: orgId,
+            email,
+            status: InvitationStatus.PENDING,
+            expiresAt: { gt: now },
+          },
+          select: { id: true },
+        });
+        if (activePending) {
+          throw new ConflictException(
+            'An active invitation already exists for this email',
+          );
+        }
+
+        return tx.organizationInvitation.create({
+          data: {
+            organizationId: orgId,
+            email,
+            role,
+            tokenHash,
+            status: InvitationStatus.PENDING,
+            invitedByUserId: actorUserId,
+            expiresAt,
+          },
+          include: {
+            invitedBy: { select: { id: true, email: true, name: true } },
+          },
+        });
+      });
+    } catch (error: unknown) {
+      if (error instanceof ConflictException) {
+        throw error;
+      }
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'An active invitation already exists for this email',
+        );
+      }
+      throw error;
+    }
 
     await this.auditService.write({
       action: 'INVITATION_CREATED',

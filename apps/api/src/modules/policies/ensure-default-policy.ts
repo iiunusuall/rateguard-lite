@@ -18,9 +18,17 @@ type PolicyDb = {
 
 const logger = new Logger('EnsureDefaultPolicy');
 
+function isDefaultPolicyUniqueConflict(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  );
+}
+
 /**
  * Creates a project default RateLimitPolicy when the Phase 2 schema is present.
  * No-ops only for expected missing-table/column errors (P2021/P2022 policy-related).
+ * Concurrent creators racing the partial unique index are treated as success (P2002).
  * Unexpected database errors are rethrown.
  */
 export async function ensureDefaultPolicyForProject(
@@ -59,6 +67,10 @@ export async function ensureDefaultPolicyForProject(
         `Skipping default policy for project ${projectId}: RateLimitPolicy schema is not applied yet.`,
       );
       return false;
+    }
+    // Another request won the default-policy race (RG-2026-11 partial unique index).
+    if (isDefaultPolicyUniqueConflict(error)) {
+      return true;
     }
     logger.error(
       `Unexpected error creating default policy for project ${projectId}: ${

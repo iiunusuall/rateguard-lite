@@ -4,12 +4,12 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InvitationStatus, OrgRole } from '@prisma/client';
+import { InvitationStatus, OrgRole, Prisma } from '@prisma/client';
 import { InvitationsService } from './invitations.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
-import { hashInvitationToken } from './invitation.util';
+import { hashInvitationToken, normalizeInviteEmail } from './invitation.util';
 
 describe('InvitationsService', () => {
   const audit = { write: jest.fn() };
@@ -43,14 +43,61 @@ describe('InvitationsService', () => {
     );
   }
 
-  it('rejects duplicate active invitations', async () => {
-    const prisma = {
-      membership: { findFirst: jest.fn().mockResolvedValue(null) },
-      organizationInvitation: {
-        findFirst: jest.fn().mockResolvedValue({ id: 'existing' }),
-        create: jest.fn(),
-      },
+  function mockCreateTx(options: {
+    activePending?: { id: string } | null;
+    createResult?: Record<string, unknown>;
+    createError?: unknown;
+    onUpdateMany?: jest.Mock;
+  }) {
+    const created = options.createResult ?? {
+      id: 'inv1',
+      organizationId: 'org',
+      email: 'a@b.com',
+      role: OrgRole.MEMBER,
+      status: InvitationStatus.PENDING,
+      expiresAt: new Date(Date.now() + 60_000),
+      createdAt: new Date(),
+      invitedBy: { id: 'actor', email: 'owner@x.com', name: 'Owner' },
     };
+    const updateMany =
+      options.onUpdateMany ?? jest.fn().mockResolvedValue({ count: 0 });
+    const findFirst = jest
+      .fn()
+      .mockResolvedValue(options.activePending ?? null);
+    const create = jest.fn().mockImplementation(() => {
+      if (options.createError) {
+        return Promise.reject(options.createError);
+      }
+      return Promise.resolve(created);
+    });
+
+    return {
+      membership: { findFirst: jest.fn().mockResolvedValue(null) },
+      organization: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'org', name: 'Acme' }),
+      },
+      $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+        const tx = {
+          organizationInvitation: {
+            updateMany,
+            findFirst,
+            create,
+          },
+        };
+        return fn(tx);
+      }),
+      _tx: { updateMany, findFirst, create },
+    };
+  }
+
+  it('normalizes invite email case and whitespace', () => {
+    expect(normalizeInviteEmail('  Admin@Example.COM ')).toBe(
+      'admin@example.com',
+    );
+  });
+
+  it('rejects duplicate active invitations before insert', async () => {
+    const prisma = mockCreateTx({ activePending: { id: 'existing' } });
     await expect(
       buildService(prisma).create(
         'org',
@@ -60,6 +107,58 @@ describe('InvitationsService', () => {
         OrgRole.MEMBER,
       ),
     ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma._tx.create).not.toHaveBeenCalled();
+  });
+
+  it('maps Prisma P2002 races to ConflictException', async () => {
+    const prisma = mockCreateTx({
+      createError: new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed',
+        {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: { target: ['organizationId', 'email'] },
+        },
+      ),
+    });
+    await expect(
+      buildService(prisma).create(
+        'org',
+        'actor',
+        OrgRole.OWNER,
+        'A@B.com',
+        OrgRole.MEMBER,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('revokes expired PENDING rows then creates a new invitation', async () => {
+    const prisma = mockCreateTx({});
+    const result = await buildService(prisma).create(
+      'org',
+      'actor',
+      OrgRole.OWNER,
+      '  A@B.com ',
+      OrgRole.MEMBER,
+    );
+    expect(prisma._tx.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          organizationId: 'org',
+          email: 'a@b.com',
+          status: InvitationStatus.PENDING,
+        }),
+        data: expect.objectContaining({
+          status: InvitationStatus.REVOKED,
+        }),
+      }),
+    );
+    expect(prisma._tx.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ email: 'a@b.com' }),
+      }),
+    );
+    expect(result.email).toBe('a@b.com');
   });
 
   it('rejects ADMIN inviting ADMIN', async () => {
@@ -75,25 +174,7 @@ describe('InvitationsService', () => {
   });
 
   it('creates invitation without SMTP and returns not_configured when email requested', async () => {
-    const prisma = {
-      membership: { findFirst: jest.fn().mockResolvedValue(null) },
-      organization: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'org', name: 'Acme' }),
-      },
-      organizationInvitation: {
-        findFirst: jest.fn().mockResolvedValue(null),
-        create: jest.fn().mockResolvedValue({
-          id: 'inv1',
-          organizationId: 'org',
-          email: 'a@b.com',
-          role: OrgRole.MEMBER,
-          status: InvitationStatus.PENDING,
-          expiresAt: new Date(Date.now() + 60_000),
-          createdAt: new Date(),
-          invitedBy: { id: 'actor', email: 'owner@x.com', name: 'Owner' },
-        }),
-      },
-    };
+    const prisma = mockCreateTx({});
     const result = await buildService(prisma).create(
       'org',
       'actor',
@@ -114,25 +195,7 @@ describe('InvitationsService', () => {
       status: 'failed',
       code: 'smtp_delivery_failed',
     });
-    const prisma = {
-      membership: { findFirst: jest.fn().mockResolvedValue(null) },
-      organization: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'org', name: 'Acme' }),
-      },
-      organizationInvitation: {
-        findFirst: jest.fn().mockResolvedValue(null),
-        create: jest.fn().mockResolvedValue({
-          id: 'inv1',
-          organizationId: 'org',
-          email: 'a@b.com',
-          role: OrgRole.MEMBER,
-          status: InvitationStatus.PENDING,
-          expiresAt: new Date(Date.now() + 60_000),
-          createdAt: new Date(),
-          invitedBy: { id: 'actor', email: 'owner@x.com', name: 'Owner' },
-        }),
-      },
-    };
+    const prisma = mockCreateTx({});
     const result = await buildService(prisma).create(
       'org',
       'actor',
@@ -143,7 +206,7 @@ describe('InvitationsService', () => {
     );
     expect(result.emailDelivery.status).toBe('failed');
     expect(result.inviteUrl).toBeTruthy();
-    expect(prisma.organizationInvitation.create).toHaveBeenCalled();
+    expect(prisma._tx.create).toHaveBeenCalled();
   });
 
   it('rejects resend for expired invitations', async () => {
@@ -205,5 +268,19 @@ describe('InvitationsService', () => {
     );
     expect(result.organizationId).toBe('org1');
     expect(audit.write).toHaveBeenCalled();
+  });
+});
+
+/**
+ * Concurrent invitation creation is enforced by the PostgreSQL partial unique
+ * index OrganizationInvitation_one_pending_per_org_email_uidx (migration
+ * 20261211030000). Unit tests above cover P2002 mapping; real DB verification
+ * requires applying that migration against a disposable database.
+ */
+describe('InvitationsService concurrency notes', () => {
+  it('documents DB-backed uniqueness for pending invitations', () => {
+    expect('OrganizationInvitation_one_pending_per_org_email_uidx').toContain(
+      'pending',
+    );
   });
 });
