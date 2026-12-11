@@ -42,6 +42,7 @@ export function writeWorkspaceContext(context: WorkspaceContext) {
 
 export const ANALYTICS_SECTIONS = [
   'traffic',
+  'activity',
   'performance',
   'endpoints',
   'errors',

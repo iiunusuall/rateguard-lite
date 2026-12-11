@@ -10,6 +10,7 @@ import {
   Building2,
   ChevronDown,
   Gauge,
+  History,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -44,6 +45,7 @@ type NavItem = {
 
 const analyticsIcons: Record<AnalyticsSection, typeof Activity> = {
   traffic: Activity,
+  activity: History,
   performance: Timer,
   endpoints: Route,
   errors: TriangleAlert,
@@ -130,6 +132,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     label: string;
   }> = [
     { section: 'traffic', label: t('analyticsNav.traffic') },
+    { section: 'activity', label: t('analyticsNav.activity') },
     { section: 'performance', label: t('analyticsNav.performance') },
     { section: 'endpoints', label: t('analyticsNav.endpoints') },
     { section: 'errors', label: t('analyticsNav.errors') },

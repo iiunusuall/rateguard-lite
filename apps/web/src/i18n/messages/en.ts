@@ -57,6 +57,9 @@ export const en = {
     traffic: 'Traffic Overview',
     trafficDescription:
       'Request volume, success/failure mix, exports, and recent gateway activity.',
+    activity: 'Activity',
+    activityDescription:
+      'Paginated gateway request activity for the selected organization, project, and time range.',
     performance: 'Performance',
     performanceDescription:
       'Latency percentiles, latency trends, and rate-limit utilization from recorded gateway events.',

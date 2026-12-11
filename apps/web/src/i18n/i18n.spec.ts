@@ -118,6 +118,8 @@ describe('i18n dictionaries', () => {
       'profile.securityTitle',
       'profile.sessionTitle',
       'analyticsNav.traffic',
+      'analyticsNav.activity',
+      'analyticsNav.activityDescription',
       'analyticsNav.performance',
       'analyticsNav.endpoints',
       'analyticsNav.errors',
