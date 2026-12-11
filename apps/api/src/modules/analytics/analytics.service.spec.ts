@@ -24,6 +24,57 @@ describe('AnalyticsService', () => {
     expect(custom.from.toISOString()).toBe('2026-01-01T00:00:00.000Z');
   });
 
+  it('rejects invalid analytics dates with BadRequestException', () => {
+    const service = new AnalyticsService({} as PrismaService);
+    expect(() => service.parseRange({ to: 'not-a-date' })).toThrow(
+      BadRequestException,
+    );
+    expect(() =>
+      service.parseRange({
+        from: 'nope',
+        to: '2026-01-02T00:00:00.000Z',
+      }),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      service.parseRange({
+        from: '2026-01-03T00:00:00.000Z',
+        to: '2026-01-02T00:00:00.000Z',
+      }),
+    ).toThrow(BadRequestException);
+    try {
+      service.parseRange({ to: 'not-a-date' });
+      throw new Error('expected throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toEqual(
+        expect.objectContaining({
+          message: 'Invalid to date',
+          statusCode: 400,
+        }),
+      );
+    }
+  });
+
+  it('accepts missing optional range params and equal from/to boundaries', () => {
+    const service = new AnalyticsService({} as PrismaService);
+    const defaults = service.parseRange({});
+    expect(defaults.to.getTime() - defaults.from.getTime()).toBeGreaterThan(
+      23 * 3600 * 1000,
+    );
+
+    const week = service.parseRange({ range: '7d' });
+    expect(week.to.getTime() - week.from.getTime()).toBeGreaterThan(
+      6 * 24 * 3600 * 1000,
+    );
+
+    const equal = service.parseRange({
+      from: '2026-01-02T00:00:00.000Z',
+      to: '2026-01-02T00:00:00.000Z',
+    });
+    expect(equal.from.toISOString()).toBe('2026-01-02T00:00:00.000Z');
+    expect(equal.to.toISOString()).toBe('2026-01-02T00:00:00.000Z');
+  });
+
   it('accepts only csv or json export formats', () => {
     const service = new AnalyticsService({} as PrismaService);
     expect(service.parseExportFormat('csv')).toBe('csv');

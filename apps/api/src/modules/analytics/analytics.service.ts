@@ -585,12 +585,12 @@ export class AnalyticsService {
   }): AnalyticsRange {
     const to = query.to ? new Date(query.to) : new Date();
     if (Number.isNaN(to.getTime())) {
-      throw new NotFoundException('Invalid to date');
+      throw new BadRequestException('Invalid to date');
     }
     if (query.from) {
       const from = new Date(query.from);
       if (Number.isNaN(from.getTime()) || from > to) {
-        throw new NotFoundException('Invalid from date');
+        throw new BadRequestException('Invalid from date');
       }
       return { from, to };
     }

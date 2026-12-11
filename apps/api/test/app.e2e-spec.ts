@@ -859,7 +859,23 @@ describe('RateGuard Lite (e2e)', () => {
       const invalidRange = await request(app.getHttpServer())
         .get(`${base}/overview?from=not-a-date`)
         .set('Authorization', `Bearer ${token}`);
-      expect(invalidRange.status).toBe(404);
+      // Invalid query dates are client errors (400), not missing resources (404).
+      expect(invalidRange.status).toBe(400);
+      expect(invalidRange.body).toEqual(
+        expect.objectContaining({
+          statusCode: 400,
+          message: 'Invalid from date',
+        }),
+      );
+      expect(JSON.stringify(invalidRange.body)).not.toMatch(/stack|Prisma|at /i);
+
+      const invertedRange = await request(app.getHttpServer())
+        .get(
+          `${base}/overview?from=2026-01-03T00:00:00.000Z&to=2026-01-02T00:00:00.000Z`,
+        )
+        .set('Authorization', `Bearer ${token}`);
+      expect(invertedRange.status).toBe(400);
+      expect(invertedRange.body.message).toBe('Invalid from date');
 
       let mockServer: Server | null = null;
       const mockApp = createServer((req, res) => {
