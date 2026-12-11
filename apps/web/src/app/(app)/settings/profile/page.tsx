@@ -84,6 +84,18 @@ export default function ProfilePage() {
           {profileQuery.isLoading ? (
             <p className="text-sm text-muted">{t('profile.loading')}</p>
           ) : null}
+          {profileQuery.isError ? (
+            <div className="space-y-3">
+              <p className="text-sm text-danger">{t('profile.loadFailed')}</p>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void profileQuery.refetch()}
+              >
+                {t('dashboard.retry')}
+              </Button>
+            </div>
+          ) : null}
           {profileQuery.data ? (
             <form className="space-y-4" onSubmit={onSubmit}>
               <div className="space-y-2">

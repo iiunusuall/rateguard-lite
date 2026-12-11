@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   AnalyticsSectionShell,
@@ -16,6 +16,7 @@ import {
   downloadAnalyticsExport,
   type AnalyticsExportFormat,
 } from '@/features/analytics/export';
+import { resolveActivityPanelState } from '@/features/analytics/analytics-feedback';
 import { formatBucketLabel } from '@/features/analytics/labels';
 import { MetricCard } from '@/components/ui/metric-card';
 import { TrafficTimeseriesChart } from '@/components/ui/traffic-chart';
@@ -43,6 +44,10 @@ function TrafficOverviewContent() {
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setPage(1);
+  }, [orgId, projectId, range]);
+
   const overviewQuery = useQuery({
     queryKey: ['analytics', 'overview', orgId, projectId, range],
     queryFn: () => fetchAnalyticsOverview(orgId, projectId, range),
@@ -57,6 +62,13 @@ function TrafficOverviewContent() {
     queryKey: ['analytics', 'activity', orgId, projectId, range, page],
     queryFn: () => fetchActivity(orgId, projectId, range, page),
     enabled: contextReady && analyticsAllowed,
+  });
+  const activityPanel = resolveActivityPanelState({
+    isLoading: activityQuery.isLoading,
+    isError: activityQuery.isError,
+    isSuccess: activityQuery.isSuccess,
+    isFetching: activityQuery.isFetching,
+    itemCount: activityQuery.data?.items.length ?? 0,
   });
 
   const exportMutation = useMutation({
@@ -204,11 +216,35 @@ function TrafficOverviewContent() {
           <CardTitle className="text-sm">{t('monitoring.activityTitle')}</CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-0">
-          {(activityQuery.data?.items.length ?? 0) === 0 ? (
+          {activityPanel === 'loading' ? (
+            <div className="space-y-2" aria-hidden>
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-8 w-full" />
+            </div>
+          ) : null}
+          {activityPanel === 'error' ? (
+            <div className="space-y-3 py-4">
+              <p className="text-center text-sm text-danger">
+                {t('monitoring.loadFailed')}
+              </p>
+              <div className="flex justify-center">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void activityQuery.refetch()}
+                >
+                  {t('dashboard.retry')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {activityPanel === 'empty' ? (
             <p className="py-6 text-center text-sm text-muted">
               {t('monitoring.activityEmpty')}
             </p>
-          ) : (
+          ) : null}
+          {activityPanel === 'rows' ? (
             <>
               <Table>
                 <TableHeader>
@@ -290,7 +326,7 @@ function TrafficOverviewContent() {
                 </Button>
               </div>
             </>
-          )}
+          ) : null}
         </CardContent>
       </Card>
     </AnalyticsSectionShell>

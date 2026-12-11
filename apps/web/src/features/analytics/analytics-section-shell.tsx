@@ -18,6 +18,7 @@ import {
   useAnalyticsWorkspace,
   type AnalyticsWorkspaceState,
 } from '@/features/analytics/use-workspace';
+import { resolveAnalyticsFeedback } from '@/features/analytics/analytics-feedback';
 import type { AnalyticsRangePreset } from '@/features/analytics/api';
 import { useI18n } from '@/i18n/provider';
 
@@ -101,6 +102,14 @@ export function AnalyticsSectionShell({
     { id: '7d', label: t('monitoring.range7d') },
     { id: '30d', label: t('monitoring.range30d') },
   ];
+
+  const requestFeedback =
+    contextReady && (!requireAnalyticsRole || analyticsAllowed)
+      ? resolveAnalyticsFeedback({
+          forbidden: Boolean(forbidden),
+          error: Boolean(error),
+        })
+      : null;
 
   if (!hydrated || orgsQuery.isLoading) {
     return (
@@ -260,17 +269,28 @@ export function AnalyticsSectionShell({
         </div>
       ) : null}
 
-      {contextReady &&
-      (!requireAnalyticsRole || analyticsAllowed) &&
-      (forbidden || error) ? (
+      {requestFeedback ? (
         <EmptyState
           icon={ShieldAlert}
-          title={t('monitoring.loadFailed')}
+          title={
+            requestFeedback === 'permission'
+              ? t('dashboard.permissionTitle')
+              : t('monitoring.loadFailed')
+          }
+          description={
+            requestFeedback === 'permission'
+              ? t('dashboard.permissionBody')
+              : undefined
+          }
           action={
-            onRetry ? (
+            requestFeedback === 'error' && onRetry ? (
               <Button size="sm" onClick={onRetry}>
                 {t('dashboard.retry')}
               </Button>
+            ) : requestFeedback === 'permission' ? (
+              <p className="text-xs text-muted">
+                {t('dashboard.permissionHint')}
+              </p>
             ) : null
           }
         />

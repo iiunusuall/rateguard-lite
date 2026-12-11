@@ -58,6 +58,10 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { ApiError } from '@/lib/api';
+import {
+  resolveAnalyticsFeedback,
+  shouldShowDashboardMetrics,
+} from '@/features/analytics/analytics-feedback';
 import { useI18n } from '@/i18n/provider';
 import {
   readWorkspaceContext,
@@ -201,7 +205,6 @@ export default function DashboardPage() {
     enabled: contextReady && resourcesAllowed,
   });
 
-
   const refreshAll = useCallback(() => {
     void orgsQuery.refetch();
     void projectsQuery.refetch();
@@ -219,11 +222,11 @@ export default function DashboardPage() {
     activityQuery,
     analyticsAllowed,
     contextReady,
-    queryClient,
     keysQuery,
     orgsQuery,
     overviewQuery,
     projectsQuery,
+    queryClient,
     resourcesAllowed,
     timeseriesQuery,
     upstreamsQuery,
@@ -267,6 +270,10 @@ export default function DashboardPage() {
     overviewQuery.error.status === 403;
   const analyticsError =
     overviewQuery.isError && !schemaMissing && !analyticsForbidden;
+  const analyticsFeedback = resolveAnalyticsFeedback({
+    forbidden: analyticsForbidden,
+    error: analyticsError,
+  });
 
   const totals = overviewQuery.data?.totals;
   const hasActivity = (totals?.requests ?? 0) > 0;
@@ -278,6 +285,13 @@ export default function DashboardPage() {
       activityQuery.isLoading ||
       keysQuery.isLoading ||
       upstreamsQuery.isLoading);
+  const showMetrics = shouldShowDashboardMetrics({
+    analyticsAllowed,
+    contextReady,
+    schemaMissing,
+    metricsLoading,
+    overviewIsError: overviewQuery.isError,
+  });
 
   const ranges: Array<{ id: AnalyticsRangePreset; label: string }> = [
     { id: '24h', label: t('dashboard.range24h') },
@@ -358,7 +372,6 @@ export default function DashboardPage() {
       ) : null}
     </div>
   );
-
 
   if (orgsQuery.isLoading || !hydrated) {
     return (
@@ -480,7 +493,20 @@ export default function DashboardPage() {
 
       {contextReady &&
       analyticsAllowed &&
-      (analyticsForbidden || analyticsError) ? (
+      analyticsFeedback === 'permission' ? (
+        <EmptyState
+          icon={ShieldAlert}
+          title={t('dashboard.permissionTitle')}
+          description={t('dashboard.permissionBody')}
+          action={
+            <p className="text-xs text-muted">
+              {t('dashboard.permissionHint')}
+            </p>
+          }
+        />
+      ) : null}
+
+      {contextReady && analyticsAllowed && analyticsFeedback === 'error' ? (
         <EmptyState
           icon={Activity}
           title={t('dashboard.loadMetricsFailed')}
@@ -496,10 +522,7 @@ export default function DashboardPage() {
         <DashboardSkeleton />
       ) : null}
 
-      {contextReady &&
-      analyticsAllowed &&
-      !schemaMissing &&
-      !overviewQuery.isError ? (
+      {showMetrics ? (
         <>
           {overviewQuery.isSuccess && !hasActivity ? (
             <EmptyState
