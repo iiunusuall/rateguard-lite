@@ -80,6 +80,20 @@ describe('RateGuard Lite (e2e)', () => {
     }
   }
 
+  async function clearAuthRateLimitCounters(): Promise<void> {
+    // Auth helpers now perform register+login per identity. Clear only auth IP
+    // counters so suite volume / re-runs do not trip AUTH_RATE_LIMIT_PER_MINUTE.
+    // Does not touch gateway/API-key rate-limit keys.
+    try {
+      const authKeys = await redis.getClient().keys('rl:auth:*');
+      if (authKeys.length > 0) {
+        await redis.getClient().del(...authKeys);
+      }
+    } catch {
+      // ignore — readiness checks below surface Redis outages
+    }
+  }
+
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -100,15 +114,7 @@ describe('RateGuard Lite (e2e)', () => {
 
     prisma = app.get(PrismaService);
     redis = app.get(RedisService);
-    // Clear only auth IP rate-limit counters so repeated local e2e runs are not blocked.
-    try {
-      const authKeys = await redis.getClient().keys('rl:auth:*');
-      if (authKeys.length > 0) {
-        await redis.getClient().del(...authKeys);
-      }
-    } catch {
-      // ignore — health check below will fail if Redis is unavailable
-    }
+    await clearAuthRateLimitCounters();
     const healthy =
       (await prisma.isHealthy()) && (await redis.isHealthy());
     let schemaReady = false;
@@ -165,6 +171,13 @@ describe('RateGuard Lite (e2e)', () => {
       );
     }
   }, 30000);
+
+  beforeEach(async () => {
+    if (!infrastructureReady || !redis) {
+      return;
+    }
+    await clearAuthRateLimitCounters();
+  });
 
   afterAll(async () => {
     if (infrastructureReady && prisma) {

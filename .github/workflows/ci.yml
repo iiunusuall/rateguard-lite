@@ -94,6 +94,9 @@ jobs:
           ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
           CORS_ORIGIN: http://localhost:3001
           WEB_APP_URL: http://localhost:3001
+          # E2E register+login per identity exceeds the production-like default of 20
+          # when the whole suite lands in one UTC minute. CI-only budget; prod unchanged.
+          AUTH_RATE_LIMIT_PER_MINUTE: '200'
 
       - name: Frontend tests
         run: npm run test -w @rateguard/web
