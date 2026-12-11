@@ -196,7 +196,7 @@ Register the first account in the UI. Registration creates a personal organizati
 
 ## Environment configuration
 
-See [docs/environment.md](docs/environment.md) and root [`.env.example`](.env.example).
+See [docs/environment.md](docs/environment.md), [docs/quickstart.md](docs/quickstart.md), and root [`.env.example`](.env.example).
 
 Critical variables:
 

@@ -151,6 +151,38 @@ export const en = {
     updatePassword: 'Update password',
     resetFailed: 'Reset failed',
   },
+  gettingStarted: {
+    title: 'Getting started',
+    body: 'These steps follow the live organization, project, upstream, and API key records.',
+    stepSession: 'Sign in',
+    stepOrg: 'Organization',
+    stepProject: 'Project',
+    stepUpstream: 'Upstream',
+    stepBearer: 'Upstream Bearer (optional)',
+    stepKey: 'API key',
+    stepRequest: 'First gateway request',
+    stepAnalytics: 'See the request in analytics',
+    done: 'Done',
+    todo: 'To do',
+    optional: 'Optional',
+    openOrgs: 'Organizations',
+    openProject: 'Open project',
+    openUpstreams: 'Configure upstream',
+    openKeys: 'Create API key',
+    openAnalytics: 'Open activity',
+    bearerHint:
+      'Only owners and admins can store an encrypted Bearer token. The token is shown once at save time and is not kept in this browser.',
+    memberAnalytics:
+      'Members cannot open project analytics. An owner or admin can confirm the request there.',
+    examplesTitle: 'Copy a real request',
+    examplesBody:
+      'Replace YOUR_API_KEY with the raw key shown once when the key is created. The path after the slug is the proxied endpoint, for example /users/123 — not /v1/gateway.',
+    copy: 'Copy',
+    copied: 'Copied',
+    example429: 'Rate limit (429)',
+    example503: 'Rate-limit infrastructure (503)',
+    proxiedExample: 'Proxied path example: /users/123',
+  },
   dashboard: {
     title: 'Dashboard',
     subtitle:

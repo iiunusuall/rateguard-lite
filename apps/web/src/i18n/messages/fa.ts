@@ -155,6 +155,38 @@ export const fa = {
     updatePassword: 'به‌روزرسانی رمز عبور',
     resetFailed: 'بازنشانی ناموفق بود',
   },
+  gettingStarted: {
+    title: 'شروع کار',
+    body: 'این گام‌ها از وضعیت واقعی سازمان، پروژه، بالادستی و کلید API می‌آیند.',
+    stepSession: 'ورود',
+    stepOrg: 'سازمان',
+    stepProject: 'پروژه',
+    stepUpstream: 'بالادستی',
+    stepBearer: 'Bearer بالادستی (اختیاری)',
+    stepKey: 'کلید API',
+    stepRequest: 'اولین درخواست گیت‌وی',
+    stepAnalytics: 'دیدن درخواست در تحلیل',
+    done: 'انجام شد',
+    todo: 'باقی‌مانده',
+    optional: 'اختیاری',
+    openOrgs: 'سازمان‌ها',
+    openProject: 'باز کردن پروژه',
+    openUpstreams: 'پیکربندی بالادستی',
+    openKeys: 'ایجاد کلید API',
+    openAnalytics: 'باز کردن فعالیت',
+    bearerHint:
+      'فقط مالک و ادمین می‌توانند توکن Bearer رمزنگاری‌شده را ذخیره کنند. توکن فقط هنگام ذخیره یک‌بار نشان داده می‌شود و در این مرورگر نگه داشته نمی‌شود.',
+    memberAnalytics:
+      'اعضا به تحلیل پروژه دسترسی ندارند. مالک یا ادمین می‌تواند درخواست را آنجا تأیید کند.',
+    examplesTitle: 'کپی یک درخواست واقعی',
+    examplesBody:
+      'YOUR_API_KEY را با کلید خامی که فقط یک‌بار هنگام ایجاد نشان داده می‌شود جایگزین کنید. مسیر بعد از اسلاگ، مسیر پروکسی‌شده است — مثلاً /users/123 — نه /v1/gateway.',
+    copy: 'کپی',
+    copied: 'کپی شد',
+    example429: 'محدودیت نرخ (429)',
+    example503: 'زیرساخت محدودیت نرخ (503)',
+    proxiedExample: 'نمونه مسیر پروکسی‌شده: /users/123',
+  },
   dashboard: {
     title: 'داشبورد',
     subtitle:

@@ -67,6 +67,7 @@ import {
   readWorkspaceContext,
   writeWorkspaceContext,
 } from '@/features/analytics/workspace-context';
+import { GettingStartedPanel } from '@/features/onboarding/getting-started-panel';
 
 function canViewAnalytics(role: MembershipRole | undefined) {
   return role === 'OWNER' || role === 'ADMIN';
@@ -455,6 +456,23 @@ export default function DashboardPage() {
 
       {contextToolbar}
       <PlatformHealthStrip />
+      <GettingStartedPanel
+        role={selectedOrg?.role}
+        orgId={orgId}
+        projectId={projectId}
+        organizationCount={orgsQuery.data?.length ?? 0}
+        projectCount={projectsQuery.data?.length ?? 0}
+        upstreamCount={upstreamsQuery.data?.length ?? 0}
+        bearerConfigured={(upstreamsQuery.data ?? []).some(
+          (upstream) => upstream.authConfigured,
+        )}
+        apiKeyCount={keysQuery.data?.length ?? 0}
+        hasTraffic={hasActivity}
+        upstreamSlug={
+          upstreamsQuery.data?.find((upstream) => upstream.status === 'ACTIVE')
+            ?.slug ?? 'your-upstream'
+        }
+      />
 
       {!projectsQuery.isLoading &&
       (projectsQuery.data?.length ?? 0) === 0 &&
