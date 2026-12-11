@@ -7,10 +7,15 @@ export type CreateUpstreamInput = {
   baseUrl: string;
   connectTimeoutMs?: number;
   metadata?: Record<string, unknown>;
+  bearerToken?: string;
 };
 
-export type UpdateUpstreamInput = Partial<CreateUpstreamInput> & {
+export type UpdateUpstreamInput = Partial<
+  Omit<CreateUpstreamInput, 'bearerToken'>
+> & {
   metadata?: Record<string, unknown> | null;
+  bearerToken?: string;
+  clearBearerAuth?: boolean;
 };
 
 export function listUpstreams(orgId: string, projectId: string) {

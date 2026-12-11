@@ -36,4 +36,14 @@ export class CreateUpstreamDto {
   @IsOptional()
   @IsObject()
   metadata?: Record<string, unknown>;
+
+  /**
+   * Optional Bearer token for the upstream. Encrypted at rest.
+   * Never returned from API responses. OWNER/ADMIN only.
+   */
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(4096)
+  bearerToken?: string;
 }

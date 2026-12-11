@@ -331,6 +331,8 @@ export type ForgotPasswordResponse = {
 
 export type UpstreamStatus = 'ACTIVE' | 'INACTIVE';
 
+export type UpstreamAuthMethod = 'NONE' | 'BEARER';
+
 export type UpstreamDto = {
   id: string;
   projectId: string;
@@ -339,6 +341,12 @@ export type UpstreamDto = {
   baseUrl: string;
   status: UpstreamStatus;
   connectTimeoutMs: number;
+  /** Configured upstream auth method. Secrets are never returned. */
+  authMethod: UpstreamAuthMethod;
+  /** True when an encrypted upstream credential is stored. */
+  authConfigured: boolean;
+  /** Last-4 hint only; never the full secret or ciphertext. */
+  authSecretHint: string | null;
   /** Non-secret configuration notes only. */
   metadata: Record<string, unknown> | null;
   createdAt: string;

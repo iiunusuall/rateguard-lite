@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsInt,
   IsObject,
   IsOptional,
@@ -40,4 +41,19 @@ export class UpdateUpstreamDto {
   @ValidateIf((_, value) => value !== null)
   @IsObject()
   metadata?: Record<string, unknown> | null;
+
+  /**
+   * Replace upstream Bearer token. Encrypted at rest; never echoed.
+   * OWNER/ADMIN only. Mutually exclusive with clearBearerAuth.
+   */
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(4096)
+  bearerToken?: string;
+
+  /** Remove configured upstream authentication. OWNER/ADMIN only. */
+  @IsOptional()
+  @IsBoolean()
+  clearBearerAuth?: boolean;
 }

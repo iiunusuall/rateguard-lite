@@ -1483,6 +1483,153 @@ it('enforces ENDPOINT rules on the proxied path suffix (not /v1/gateway)', async
       }
     }, 60000);
 
+it('applies encrypted Upstream Bearer auth and strips caller Authorization', async () => {
+      expect(infrastructureReady).toBe(true);
+      expect(upstreamSchemaReady).toBe(true);
+
+      const email = `gw-auth-${Date.now()}@e2e.rateguard.test`;
+      const password = 'password123';
+      const token = await registerAndLoginBearer(
+        email,
+        password,
+        'Upstream Auth User',
+      );
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${token}`);
+      const orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+      const projects = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects`)
+        .set('Authorization', `Bearer ${token}`);
+      const projectId = projects.body[0].id as string;
+
+      const upstream = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Auth Mock Upstream',
+          slug: 'auth-mock',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 3000,
+          bearerToken: 'upstream-e2e-secret',
+        });
+      expect([200, 201]).toContain(upstream.status);
+      expect(upstream.body.authMethod).toBe('BEARER');
+      expect(upstream.body.authConfigured).toBe(true);
+      expect(upstream.body.authSecretHint).toBe('cret');
+      expect(upstream.body.bearerToken).toBeUndefined();
+      expect(upstream.body.authSecretEnc).toBeUndefined();
+      expect(JSON.stringify(upstream.body)).not.toContain(
+        'upstream-e2e-secret',
+      );
+
+      const listed = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(listed.status).toBe(200);
+      const listedRow = (listed.body as Array<Record<string, unknown>>).find(
+        (row) => row.slug === 'auth-mock',
+      );
+      expect(listedRow?.authConfigured).toBe(true);
+      expect(listedRow?.authSecretEnc).toBeUndefined();
+      expect(JSON.stringify(listed.body)).not.toContain('upstream-e2e-secret');
+
+      const key = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'auth-upstream-key',
+          requestsPerMinute: 120,
+          requestsPerDay: 5000,
+        });
+      expect([200, 201]).toContain(key.status);
+      createdApiKeyIds.add(key.body.id);
+      const rawKey = key.body.rawKey as string;
+
+      const deniedWithoutConfigured = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'No Auth Upstream',
+          slug: 'no-auth-mock',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 3000,
+        });
+      expect([200, 201]).toContain(deniedWithoutConfigured.status);
+
+      const noAuthKey = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'no-auth-upstream-key',
+          requestsPerMinute: 120,
+          requestsPerDay: 5000,
+        });
+      createdApiKeyIds.add(noAuthKey.body.id);
+
+      const stripped = await request(app.getHttpServer())
+        .get('/v1/gateway/no-auth-mock/echo')
+        .set('X-API-Key', noAuthKey.body.rawKey as string)
+        .set('Authorization', 'Bearer caller-must-not-forward');
+      expect([200, 201]).toContain(stripped.status);
+      expect(stripped.body.forwardedAuthorization).toBeNull();
+      expect(lastUpstreamHeaders.authorization).toBeUndefined();
+
+      const proxied = await request(app.getHttpServer())
+        .get('/v1/gateway/auth-mock/protected')
+        .set('X-API-Key', rawKey)
+        .set('Authorization', 'Bearer caller-must-not-override');
+      expect(proxied.status).toBe(200);
+      expect(proxied.body.protected).toBe(true);
+      expect(lastUpstreamHeaders.authorization).toBe(
+        'Bearer upstream-e2e-secret',
+      );
+
+      const rotated = await request(app.getHttpServer())
+        .patch(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstream.body.id}`,
+        )
+        .set('Authorization', `Bearer ${token}`)
+        .send({ bearerToken: 'upstream-e2e-secret' });
+      expect(rotated.status).toBe(200);
+      expect(rotated.body.authConfigured).toBe(true);
+      expect(JSON.stringify(rotated.body)).not.toContain(
+        'upstream-e2e-secret',
+      );
+
+      const cleared = await request(app.getHttpServer())
+        .patch(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstream.body.id}`,
+        )
+        .set('Authorization', `Bearer ${token}`)
+        .send({ clearBearerAuth: true });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.authMethod).toBe('NONE');
+      expect(cleared.body.authConfigured).toBe(false);
+
+      const afterClear = await request(app.getHttpServer())
+        .get('/v1/gateway/auth-mock/protected')
+        .set('X-API-Key', rawKey)
+        .set('Authorization', 'Bearer caller-still-ignored');
+      expect(afterClear.status).toBe(401);
+      expect(lastUpstreamHeaders.authorization).toBeUndefined();
+
+      const outsiderToken = await registerAndLoginBearer(
+        `gw-auth-out-${Date.now()}@e2e.rateguard.test`,
+        password,
+      );
+      await trackPersonalOrgs(outsiderToken);
+      const crossTenant = await request(app.getHttpServer())
+        .patch(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstream.body.id}`,
+        )
+        .set('Authorization', `Bearer ${outsiderToken}`)
+        .send({ bearerToken: 'should-not-apply' });
+      expect(crossTenant.status).toBe(403);
+    }, 60000);
+
   });
 
   describe('Phase 5A invitations & membership (requires invitations migration)', () => {

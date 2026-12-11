@@ -30,17 +30,23 @@ export default function ProjectUpstreamsPage() {
   const params = useParams<{ orgId: string; projectId: string }>();
   const { orgId, projectId } = params;
   const queryClient = useQueryClient();
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatDate } = useI18n();
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [timeoutMs, setTimeoutMs] = useState('10000');
+  const [createAuthMethod, setCreateAuthMethod] = useState<'NONE' | 'BEARER'>(
+    'NONE',
+  );
+  const [createBearerToken, setCreateBearerToken] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editBaseUrl, setEditBaseUrl] = useState('');
   const [editTimeout, setEditTimeout] = useState('');
+  const [editBearerToken, setEditBearerToken] = useState('');
+  const [authEditingId, setAuthEditingId] = useState<string | null>(null);
 
   const projectQuery = useQuery({
     queryKey: ['project', orgId, projectId],
@@ -65,11 +71,17 @@ export default function ProjectUpstreamsPage() {
         slug: slug.trim() || undefined,
         baseUrl,
         connectTimeoutMs: Number(timeoutMs) || 10_000,
+        bearerToken:
+          createAuthMethod === 'BEARER' && createBearerToken.trim()
+            ? createBearerToken.trim()
+            : undefined,
       }),
     onSuccess: async () => {
       setName('');
       setSlug('');
       setBaseUrl('');
+      setCreateAuthMethod('NONE');
+      setCreateBearerToken('');
       setError(null);
       await refresh();
     },
@@ -86,6 +98,26 @@ export default function ProjectUpstreamsPage() {
       }),
     onSuccess: async () => {
       setEditingId(null);
+      setError(null);
+      await refresh();
+    },
+    onError: (err) =>
+      setError(err instanceof ApiError ? err.message : t('common.updateFailed')),
+  });
+
+  const authMutation = useMutation({
+    mutationFn: (input: {
+      upstreamId: string;
+      bearerToken?: string;
+      clearBearerAuth?: boolean;
+    }) =>
+      updateUpstream(orgId, projectId, input.upstreamId, {
+        bearerToken: input.bearerToken,
+        clearBearerAuth: input.clearBearerAuth,
+      }),
+    onSuccess: async () => {
+      setAuthEditingId(null);
+      setEditBearerToken('');
       setError(null);
       await refresh();
     },
@@ -178,6 +210,37 @@ export default function ProjectUpstreamsPage() {
                 className="ltr-isolate"
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="createAuthMethod">{t('upstreams.authMethod')}</Label>
+              <select
+                id="createAuthMethod"
+                className="flex h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                value={createAuthMethod}
+                onChange={(e) =>
+                  setCreateAuthMethod(e.target.value as 'NONE' | 'BEARER')
+                }
+              >
+                <option value="NONE">{t('upstreams.authNone')}</option>
+                <option value="BEARER">{t('upstreams.authBearer')}</option>
+              </select>
+            </div>
+            {createAuthMethod === 'BEARER' ? (
+              <div className="space-y-2 md:col-span-2">
+                <Label htmlFor="createBearer">{t('upstreams.bearerToken')}</Label>
+                <Input
+                  id="createBearer"
+                  type="password"
+                  autoComplete="new-password"
+                  value={createBearerToken}
+                  onChange={(e) => setCreateBearerToken(e.target.value)}
+                  required
+                  className="ltr-isolate"
+                />
+                <p className="text-xs text-muted-foreground">
+                  {t('upstreams.bearerTokenHint')}
+                </p>
+              </div>
+            ) : null}
             <div className="flex items-end">
               <Button type="submit" disabled={createMutation.isPending}>
                 {createMutation.isPending
@@ -217,6 +280,13 @@ export default function ProjectUpstreamsPage() {
                 </p>
                 <p className="mt-1 font-mono text-xs text-primary ltr-isolate">
                   {t('upstreams.gatewayHint')}: /v1/gateway/{upstream.slug}/…
+                </p>
+                <p className="mt-2 text-xs text-muted">
+                  {upstream.authConfigured
+                    ? t('upstreams.authConfigured', {
+                        hint: upstream.authSecretHint ?? '****',
+                      })
+                    : t('upstreams.authNotConfigured')}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -269,6 +339,33 @@ export default function ProjectUpstreamsPage() {
                 >
                   {t('upstreams.edit')}
                 </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setAuthEditingId(upstream.id);
+                    setEditBearerToken('');
+                  }}
+                >
+                  {upstream.authConfigured
+                    ? t('upstreams.replaceSecret')
+                    : t('upstreams.authBearer')}
+                </Button>
+                {upstream.authConfigured ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      if (!window.confirm(t('upstreams.removeAuth'))) return;
+                      authMutation.mutate({
+                        upstreamId: upstream.id,
+                        clearBearerAuth: true,
+                      });
+                    }}
+                  >
+                    {t('upstreams.removeAuth')}
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
                   variant="danger"
@@ -331,6 +428,55 @@ export default function ProjectUpstreamsPage() {
                     size="sm"
                     variant="ghost"
                     onClick={() => setEditingId(null)}
+                  >
+                    {t('upstreams.cancel')}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+
+            {authEditingId === upstream.id ? (
+              <form
+                className="mt-4 space-y-3 border-t border-border pt-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  authMutation.mutate({
+                    upstreamId: upstream.id,
+                    bearerToken: editBearerToken.trim(),
+                  });
+                }}
+              >
+                <Label htmlFor={`auth-${upstream.id}`}>
+                  {t('upstreams.bearerToken')}
+                </Label>
+                <Input
+                  id={`auth-${upstream.id}`}
+                  type="password"
+                  autoComplete="new-password"
+                  value={editBearerToken}
+                  onChange={(e) => setEditBearerToken(e.target.value)}
+                  required
+                  className="ltr-isolate"
+                />
+                <p className="text-xs text-muted-foreground">
+                  {t('upstreams.bearerTokenHint')}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={authMutation.isPending}
+                  >
+                    {t('upstreams.save')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setAuthEditingId(null);
+                      setEditBearerToken('');
+                    }}
                   >
                     {t('upstreams.cancel')}
                   </Button>

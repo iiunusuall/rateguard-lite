@@ -48,7 +48,7 @@ See [rate-limits.md](./rate-limits.md) for ENDPOINT `matchPathPrefix` semantics 
 - `GATEWAY_ALLOW_LOOPBACK=true` is for local automated tests only and **cannot be set in production**.
 - Upstream response bodies are capped by `GATEWAY_MAX_BODY_BYTES`.
 - Hop-by-hop headers, cookies, `X-API-Key`, and inbound `Authorization` are not forwarded.
-- Upstream credentials are not stored by RateGuard Lite in the current design. If upstream Authorization is added later, it must be applied only as an explicit configured value — never from the caller.
+- Optional Upstream Bearer tokens are encrypted at rest (`ENCRYPTION_KEY`, same secret-box as webhooks), decrypted only in the gateway forward path, and applied as configured `Authorization`. Caller `Authorization` cannot override them. API responses expose only `authMethod`, `authConfigured`, and a last-4 hint — never plaintext or ciphertext.
 - Client IP for `CLIENT_IP` rules uses Express `req.ip`. Enable `TRUST_PROXY=true` only with `TRUSTED_PROXIES` allowlisting the edge proxy; otherwise forwarded headers are ignored.
 
 Non-production Swagger UI: `http://localhost:3000/docs`.

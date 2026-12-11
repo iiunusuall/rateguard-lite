@@ -1,20 +1,51 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, UpstreamStatus } from '@prisma/client';
+import {
+  OrgRole,
+  Prisma,
+  Upstream,
+  UpstreamAuthMethod,
+  UpstreamStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { slugify, uniqueSlug } from '../../common/utils/slug.util';
+import {
+  SecretBoxError,
+  encryptSecret,
+  isEncryptionKeyConfigured,
+  parseEncryptionKey,
+  signingSecretHint,
+} from '../../common/crypto/secret-box.util';
 import {
   UnsafeUpstreamUrlError,
   assertSafeUpstreamUrl,
 } from '../gateway/ssrf.util';
 import { CreateUpstreamDto } from './dto/create-upstream.dto';
 import { UpdateUpstreamDto } from './dto/update-upstream.dto';
+
+export type UpstreamPublicDto = {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  baseUrl: string;
+  status: UpstreamStatus;
+  connectTimeoutMs: number;
+  authMethod: UpstreamAuthMethod;
+  authConfigured: boolean;
+  authSecretHint: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
 
 @Injectable()
 export class UpstreamsService {
@@ -29,11 +60,22 @@ export class UpstreamsService {
     projectId: string,
     userId: string,
     dto: CreateUpstreamDto,
+    actorRole: OrgRole,
   ) {
     await this.assertProjectInOrg(orgId, projectId);
+    if (dto.bearerToken) {
+      this.assertCanManageAuth(actorRole);
+    }
     await this.assertSafeBaseUrl(dto.baseUrl);
 
     const slug = await this.allocateSlug(projectId, dto.slug ?? dto.name);
+    const authFields = dto.bearerToken
+      ? this.encryptBearerToken(dto.bearerToken)
+      : {
+          authMethod: UpstreamAuthMethod.NONE,
+          authSecretEnc: null as string | null,
+          authSecretHint: null as string | null,
+        };
 
     try {
       const upstream = await this.prisma.upstream.create({
@@ -45,6 +87,9 @@ export class UpstreamsService {
           connectTimeoutMs: dto.connectTimeoutMs ?? 10_000,
           metadata: this.toJsonInput(dto.metadata),
           status: UpstreamStatus.ACTIVE,
+          authMethod: authFields.authMethod,
+          authSecretEnc: authFields.authSecretEnc,
+          authSecretHint: authFields.authSecretHint,
         },
       });
 
@@ -54,16 +99,22 @@ export class UpstreamsService {
         actorUserId: userId,
         entityType: 'Upstream',
         entityId: upstream.id,
-        metadata: { name: upstream.name, slug: upstream.slug },
+        metadata: {
+          name: upstream.name,
+          slug: upstream.slug,
+          authMethod: upstream.authMethod,
+        },
       });
 
-      return upstream;
+      return this.toPublicDto(upstream);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException('Upstream slug already exists in this project');
+        throw new ConflictException(
+          'Upstream slug already exists in this project',
+        );
       }
       throw error;
     }
@@ -71,10 +122,11 @@ export class UpstreamsService {
 
   async list(orgId: string, projectId: string) {
     await this.assertProjectInOrg(orgId, projectId);
-    return this.prisma.upstream.findMany({
+    const rows = await this.prisma.upstream.findMany({
       where: { projectId },
       orderBy: { createdAt: 'asc' },
     });
+    return rows.map((row) => this.toPublicDto(row));
   }
 
   async get(orgId: string, projectId: string, upstreamId: string) {
@@ -85,7 +137,7 @@ export class UpstreamsService {
     if (!upstream) {
       throw new NotFoundException('Upstream not found');
     }
-    return upstream;
+    return this.toPublicDto(upstream);
   }
 
   async update(
@@ -94,8 +146,18 @@ export class UpstreamsService {
     upstreamId: string,
     userId: string,
     dto: UpdateUpstreamDto,
+    actorRole: OrgRole,
   ) {
-    await this.get(orgId, projectId, upstreamId);
+    await this.requireUpstream(orgId, projectId, upstreamId);
+
+    if (dto.bearerToken && dto.clearBearerAuth) {
+      throw new BadRequestException(
+        'Provide either bearerToken or clearBearerAuth, not both',
+      );
+    }
+    if (dto.bearerToken || dto.clearBearerAuth) {
+      this.assertCanManageAuth(actorRole);
+    }
 
     if (dto.baseUrl) {
       await this.assertSafeBaseUrl(dto.baseUrl);
@@ -116,9 +178,21 @@ export class UpstreamsService {
         select: { id: true },
       });
       if (clash) {
-        throw new ConflictException('Upstream slug already exists in this project');
+        throw new ConflictException(
+          'Upstream slug already exists in this project',
+        );
       }
     }
+
+    const authUpdate = dto.clearBearerAuth
+      ? {
+          authMethod: UpstreamAuthMethod.NONE,
+          authSecretEnc: null,
+          authSecretHint: null,
+        }
+      : dto.bearerToken
+        ? this.encryptBearerToken(dto.bearerToken)
+        : {};
 
     try {
       const updated = await this.prisma.upstream.update({
@@ -135,6 +209,7 @@ export class UpstreamsService {
           ...(dto.metadata !== undefined
             ? { metadata: this.toJsonInput(dto.metadata) }
             : {}),
+          ...authUpdate,
         },
       });
 
@@ -144,16 +219,24 @@ export class UpstreamsService {
         actorUserId: userId,
         entityType: 'Upstream',
         entityId: upstreamId,
-        metadata: { name: updated.name, slug: updated.slug },
+        metadata: {
+          name: updated.name,
+          slug: updated.slug,
+          authMethod: updated.authMethod,
+          authCleared: dto.clearBearerAuth === true,
+          authRotated: Boolean(dto.bearerToken),
+        },
       });
 
-      return updated;
+      return this.toPublicDto(updated);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException('Upstream slug already exists in this project');
+        throw new ConflictException(
+          'Upstream slug already exists in this project',
+        );
       }
       throw error;
     }
@@ -165,7 +248,7 @@ export class UpstreamsService {
     upstreamId: string,
     userId: string,
   ) {
-    await this.get(orgId, projectId, upstreamId);
+    await this.requireUpstream(orgId, projectId, upstreamId);
     const updated = await this.prisma.upstream.update({
       where: { id: upstreamId },
       data: { status: UpstreamStatus.ACTIVE },
@@ -177,7 +260,7 @@ export class UpstreamsService {
       entityType: 'Upstream',
       entityId: upstreamId,
     });
-    return updated;
+    return this.toPublicDto(updated);
   }
 
   async deactivate(
@@ -186,7 +269,7 @@ export class UpstreamsService {
     upstreamId: string,
     userId: string,
   ) {
-    await this.get(orgId, projectId, upstreamId);
+    await this.requireUpstream(orgId, projectId, upstreamId);
     const updated = await this.prisma.upstream.update({
       where: { id: upstreamId },
       data: { status: UpstreamStatus.INACTIVE },
@@ -198,7 +281,7 @@ export class UpstreamsService {
       entityType: 'Upstream',
       entityId: upstreamId,
     });
-    return updated;
+    return this.toPublicDto(updated);
   }
 
   async remove(
@@ -207,7 +290,7 @@ export class UpstreamsService {
     upstreamId: string,
     userId: string,
   ) {
-    const upstream = await this.get(orgId, projectId, upstreamId);
+    const upstream = await this.requireUpstream(orgId, projectId, upstreamId);
     await this.prisma.upstream.delete({ where: { id: upstreamId } });
     await this.auditService.write({
       action: 'UPSTREAM_DELETED',
@@ -218,6 +301,77 @@ export class UpstreamsService {
       metadata: { name: upstream.name, slug: upstream.slug },
     });
     return { message: 'Upstream deleted' };
+  }
+
+  toPublicDto(row: Upstream): UpstreamPublicDto {
+    const metadata =
+      row.metadata &&
+      typeof row.metadata === 'object' &&
+      !Array.isArray(row.metadata)
+        ? (row.metadata as Record<string, unknown>)
+        : null;
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      name: row.name,
+      slug: row.slug,
+      baseUrl: row.baseUrl,
+      status: row.status,
+      connectTimeoutMs: row.connectTimeoutMs,
+      authMethod: row.authMethod,
+      authConfigured:
+        row.authMethod === UpstreamAuthMethod.BEARER &&
+        Boolean(row.authSecretEnc),
+      authSecretHint: row.authSecretHint ?? null,
+      metadata,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private encryptBearerToken(rawToken: string): {
+    authMethod: UpstreamAuthMethod;
+    authSecretEnc: string;
+    authSecretHint: string;
+  } {
+    const token = this.normalizeBearerToken(rawToken);
+    const keyRaw = this.config.get<string>('encryption.key');
+    if (!isEncryptionKeyConfigured(keyRaw)) {
+      throw new ServiceUnavailableException(
+        'ENCRYPTION_KEY is not configured. Generate a 32-byte key (base64 or 64-char hex) before configuring upstream authentication.',
+      );
+    }
+    try {
+      const key = parseEncryptionKey(keyRaw);
+      return {
+        authMethod: UpstreamAuthMethod.BEARER,
+        authSecretEnc: encryptSecret(token, key),
+        authSecretHint: signingSecretHint(token),
+      };
+    } catch (error) {
+      if (error instanceof SecretBoxError) {
+        throw new ServiceUnavailableException(
+          'ENCRYPTION_KEY is invalid. Use a 32-byte key (base64 or 64-char hex).',
+        );
+      }
+      throw error;
+    }
+  }
+
+  private normalizeBearerToken(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      throw new BadRequestException('Bearer token cannot be empty');
+    }
+    return trimmed.replace(/^Bearer\s+/i, '').trim() || trimmed;
+  }
+
+  private assertCanManageAuth(actorRole: OrgRole) {
+    if (actorRole !== OrgRole.OWNER && actorRole !== OrgRole.ADMIN) {
+      throw new ForbiddenException(
+        'Only organization owners and admins can manage upstream authentication',
+      );
+    }
   }
 
   private async allocateSlug(projectId: string, seed: string) {
@@ -270,5 +424,20 @@ export class UpstreamsService {
     if (!project) {
       throw new NotFoundException('Project not found');
     }
+  }
+
+  private async requireUpstream(
+    orgId: string,
+    projectId: string,
+    upstreamId: string,
+  ): Promise<Upstream> {
+    await this.assertProjectInOrg(orgId, projectId);
+    const upstream = await this.prisma.upstream.findFirst({
+      where: { id: upstreamId, projectId },
+    });
+    if (!upstream) {
+      throw new NotFoundException('Upstream not found');
+    }
+    return upstream;
   }
 }

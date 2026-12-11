@@ -8,8 +8,18 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiKey, Upstream, UpstreamStatus } from '@prisma/client';
+import {
+  ApiKey,
+  Upstream,
+  UpstreamAuthMethod,
+  UpstreamStatus,
+} from '@prisma/client';
 import type { Request } from 'express';
+import {
+  SecretBoxError,
+  decryptSecret,
+  parseEncryptionKey,
+} from '../../common/crypto/secret-box.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GatewayEndpointPathError } from './gateway-endpoint-path.util';
 import { buildUpstreamRequestHeaders, filterUpstreamResponseHeaders } from './proxy-headers.util';
@@ -103,7 +113,11 @@ export class GatewayService {
     }
 
     const method = request.method.toUpperCase();
-    const headers = buildUpstreamRequestHeaders(request.headers);
+    const configuredAuthorization =
+      this.resolveConfiguredAuthorization(upstream);
+    const headers = buildUpstreamRequestHeaders(request.headers, {
+      configuredAuthorization,
+    });
     const body = this.serializeBody(method, request);
     const timeoutMs = Math.min(
       Math.max(upstream.connectTimeoutMs, 100),
@@ -191,7 +205,7 @@ export class GatewayService {
     if (method === 'GET' || method === 'HEAD') {
       return undefined;
     }
-    const { body } = request;
+    const body: unknown = request.body;
     if (body == null || body === '') {
       return undefined;
     }

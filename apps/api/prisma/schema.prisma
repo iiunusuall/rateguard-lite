@@ -157,18 +157,29 @@ model ProjectWebhook {
   @@index([projectId, status])
 }
 
+enum UpstreamAuthMethod {
+  NONE
+  BEARER
+}
+
 model Upstream {
-  id               String         @id @default(cuid())
+  id               String             @id @default(cuid())
   projectId        String
   name             String
   slug             String
   baseUrl          String
-  status           UpstreamStatus @default(ACTIVE)
-  connectTimeoutMs Int            @default(10000)
+  status           UpstreamStatus     @default(ACTIVE)
+  connectTimeoutMs Int                @default(10000)
+  /// NONE = no upstream Authorization; BEARER = encrypted token in authSecretEnc.
+  authMethod       UpstreamAuthMethod @default(NONE)
+  /// AES-256-GCM ciphertext of the Bearer token (token only, no "Bearer " prefix).
+  authSecretEnc    String?
+  /// Last-4 hint for operators; never the full secret.
+  authSecretHint   String?
   /// Non-secret configuration notes only. Do not store credentials here.
   metadata         Json?
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
   project          Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   gatewayEvents    GatewayRequestEvent[]
 

@@ -107,6 +107,8 @@ describe('GatewayService', () => {
                 baseUrl,
                 status: UpstreamStatus.ACTIVE,
                 connectTimeoutMs: 1000,
+                authMethod: 'NONE',
+                authSecretEnc: null,
                 metadata: null,
                 createdAt: new Date(),
                 updatedAt: new Date(),
@@ -216,13 +218,15 @@ describe('GatewayService', () => {
       {
         upstream: {
           findFirst: jest.fn().mockResolvedValue({
-            id: 'up-1',
+            id: 'up-unsafe',
             projectId: 'proj-1',
             name: 'Bad',
             slug: 'bad',
             baseUrl: 'http://127.0.0.1:9',
             status: UpstreamStatus.ACTIVE,
             connectTimeoutMs: 1000,
+            authMethod: 'NONE',
+            authSecretEnc: null,
             metadata: null,
             createdAt: new Date(),
             updatedAt: new Date(),

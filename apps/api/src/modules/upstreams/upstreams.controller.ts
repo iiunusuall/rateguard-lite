@@ -6,10 +6,12 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
+import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { OrgRolesGuard } from '../../common/guards/org-roles.guard';
 import { RequireRoles } from '../../common/decorators/require-roles.decorator';
@@ -20,6 +22,10 @@ import {
 import { UpstreamsService } from './upstreams.service';
 import { CreateUpstreamDto } from './dto/create-upstream.dto';
 import { UpdateUpstreamDto } from './dto/update-upstream.dto';
+
+type RequestWithMembership = Request & {
+  membership?: { role: OrgRole };
+};
 
 @ApiTags('upstreams')
 @Controller('v1/organizations/:orgId/projects/:projectId/upstreams')
@@ -34,8 +40,15 @@ export class UpstreamsController {
     @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Body() dto: CreateUpstreamDto,
+    @Req() request: RequestWithMembership,
   ) {
-    return this.upstreamsService.create(orgId, projectId, user.userId, dto);
+    return this.upstreamsService.create(
+      orgId,
+      projectId,
+      user.userId,
+      dto,
+      request.membership?.role ?? OrgRole.MEMBER,
+    );
   }
 
   @Get()
@@ -60,6 +73,7 @@ export class UpstreamsController {
     @Param('projectId') projectId: string,
     @Param('upstreamId') upstreamId: string,
     @Body() dto: UpdateUpstreamDto,
+    @Req() request: RequestWithMembership,
   ) {
     return this.upstreamsService.update(
       orgId,
@@ -67,6 +81,7 @@ export class UpstreamsController {
       upstreamId,
       user.userId,
       dto,
+      request.membership?.role ?? OrgRole.MEMBER,
     );
   }
 
