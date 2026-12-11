@@ -12,6 +12,7 @@ import {
   Prisma,
   Upstream,
   UpstreamAuthMethod,
+  UpstreamHealthStatus,
   UpstreamStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -42,6 +43,13 @@ export type UpstreamPublicDto = {
   authMethod: UpstreamAuthMethod;
   authConfigured: boolean;
   authSecretHint: string | null;
+  healthStatus: UpstreamHealthStatus;
+  lastHealthCheckAt: Date | null;
+  lastHealthSuccessAt: Date | null;
+  lastHealthFailureAt: Date | null;
+  lastHealthLatencyMs: number | null;
+  lastHealthStatusCode: number | null;
+  lastHealthError: string | null;
   metadata: Record<string, unknown> | null;
   createdAt: Date;
   updatedAt: Date;
@@ -323,6 +331,13 @@ export class UpstreamsService {
         row.authMethod === UpstreamAuthMethod.BEARER &&
         Boolean(row.authSecretEnc),
       authSecretHint: row.authSecretHint ?? null,
+      healthStatus: row.healthStatus,
+      lastHealthCheckAt: row.lastHealthCheckAt,
+      lastHealthSuccessAt: row.lastHealthSuccessAt,
+      lastHealthFailureAt: row.lastHealthFailureAt,
+      lastHealthLatencyMs: row.lastHealthLatencyMs,
+      lastHealthStatusCode: row.lastHealthStatusCode,
+      lastHealthError: row.lastHealthError,
       metadata,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,

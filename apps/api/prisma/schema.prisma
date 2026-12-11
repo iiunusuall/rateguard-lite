@@ -162,6 +162,12 @@ enum UpstreamAuthMethod {
   BEARER
 }
 
+enum UpstreamHealthStatus {
+  UNKNOWN
+  HEALTHY
+  UNHEALTHY
+}
+
 model Upstream {
   id               String             @id @default(cuid())
   projectId        String
@@ -176,6 +182,14 @@ model Upstream {
   authSecretEnc    String?
   /// Last-4 hint for operators; never the full secret.
   authSecretHint   String?
+  healthStatus          UpstreamHealthStatus @default(UNKNOWN)
+  lastHealthCheckAt     DateTime?
+  lastHealthSuccessAt   DateTime?
+  lastHealthFailureAt   DateTime?
+  lastHealthLatencyMs   Int?
+  lastHealthStatusCode  Int?
+  /// Safe operator-facing reason (no secrets, URLs may be redacted).
+  lastHealthError       String?
   /// Non-secret configuration notes only. Do not store credentials here.
   metadata         Json?
   createdAt        DateTime           @default(now())

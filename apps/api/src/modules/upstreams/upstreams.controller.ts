@@ -20,6 +20,7 @@ import {
   type AuthUser,
 } from '../../common/decorators/current-user.decorator';
 import { UpstreamsService } from './upstreams.service';
+import { UpstreamHealthService } from './upstream-health.service';
 import { CreateUpstreamDto } from './dto/create-upstream.dto';
 import { UpdateUpstreamDto } from './dto/update-upstream.dto';
 
@@ -31,7 +32,10 @@ type RequestWithMembership = Request & {
 @Controller('v1/organizations/:orgId/projects/:projectId/upstreams')
 @UseGuards(JwtAuthGuard, OrgRolesGuard)
 export class UpstreamsController {
-  constructor(private readonly upstreamsService: UpstreamsService) {}
+  constructor(
+    private readonly upstreamsService: UpstreamsService,
+    private readonly upstreamHealthService: UpstreamHealthService,
+  ) {}
 
   @Post()
   @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
@@ -83,6 +87,26 @@ export class UpstreamsController {
       dto,
       request.membership?.role ?? OrgRole.MEMBER,
     );
+  }
+
+  @Post(':upstreamId/health-check')
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
+  async healthCheck(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('upstreamId') upstreamId: string,
+  ) {
+    const probe = await this.upstreamHealthService.probe(
+      orgId,
+      projectId,
+      upstreamId,
+    );
+    return {
+      ...probe,
+      lastHealthCheckAt: probe.lastHealthCheckAt.toISOString(),
+      lastHealthSuccessAt: probe.lastHealthSuccessAt?.toISOString() ?? null,
+      lastHealthFailureAt: probe.lastHealthFailureAt?.toISOString() ?? null,
+    };
   }
 
   @Post(':upstreamId/activate')

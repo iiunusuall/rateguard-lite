@@ -1630,6 +1630,101 @@ it('applies encrypted Upstream Bearer auth and strips caller Authorization', asy
       expect(crossTenant.status).toBe(403);
     }, 60000);
 
+it('runs on-demand upstream health checks with SSRF and tenant isolation', async () => {
+      expect(infrastructureReady).toBe(true);
+      expect(upstreamSchemaReady).toBe(true);
+
+      const email = `gw-health-${Date.now()}@e2e.rateguard.test`;
+      const password = 'password123';
+      const token = await registerAndLoginBearer(
+        email,
+        password,
+        'Health User',
+      );
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${token}`);
+      const orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+      const projects = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects`)
+        .set('Authorization', `Bearer ${token}`);
+      const projectId = projects.body[0].id as string;
+
+      const upstream = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Health Mock',
+          slug: 'health-mock',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 3000,
+        });
+      expect([200, 201]).toContain(upstream.status);
+      expect(upstream.body.healthStatus).toBe('UNKNOWN');
+      expect(upstream.body.lastHealthCheckAt).toBeNull();
+
+      const healthy = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstream.body.id}/health-check`,
+        )
+        .set('Authorization', `Bearer ${token}`);
+      expect(healthy.status).toBe(201);
+      expect(healthy.body.healthStatus).toBe('HEALTHY');
+      expect(healthy.body.lastHealthStatusCode).toBe(201);
+      expect(healthy.body.lastHealthLatencyMs).toEqual(expect.any(Number));
+      expect(healthy.body.lastHealthError).toBeNull();
+
+      // Flood prevention immediately after a successful check
+      const flood = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstream.body.id}/health-check`,
+        )
+        .set('Authorization', `Bearer ${token}`);
+      expect(flood.status).toBe(409);
+
+      const listed = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`);
+      const row = (listed.body as Array<Record<string, unknown>>).find(
+        (item) => item.slug === 'health-mock',
+      );
+      expect(row?.healthStatus).toBe('HEALTHY');
+
+      const downUp = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Down Mock',
+          slug: 'down-health',
+          baseUrl: 'http://127.0.0.1:1',
+          connectTimeoutMs: 1000,
+        });
+      expect([200, 201]).toContain(downUp.status);
+      const unhealthy = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${downUp.body.id}/health-check`,
+        )
+        .set('Authorization', `Bearer ${token}`);
+      expect(unhealthy.status).toBe(201);
+      expect(unhealthy.body.healthStatus).toBe('UNHEALTHY');
+      expect(unhealthy.body.lastHealthError).toBeTruthy();
+      expect(JSON.stringify(unhealthy.body)).not.toMatch(/Bearer |encryption/i);
+
+      const outsiderToken = await registerAndLoginBearer(
+        `gw-health-out-${Date.now()}@e2e.rateguard.test`,
+        password,
+      );
+      await trackPersonalOrgs(outsiderToken);
+      const crossTenant = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstream.body.id}/health-check`,
+        )
+        .set('Authorization', `Bearer ${outsiderToken}`);
+      expect(crossTenant.status).toBe(403);
+    }, 60000);
+
   });
 
   describe('Phase 5A invitations & membership (requires invitations migration)', () => {

@@ -11,6 +11,7 @@ import {
   deactivateUpstream,
   deleteUpstream,
   listUpstreams,
+  runUpstreamHealthCheck,
   updateUpstream,
 } from '@/features/upstreams/api';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,7 @@ export default function ProjectUpstreamsPage() {
   const { orgId, projectId } = params;
   const queryClient = useQueryClient();
   const { t, formatNumber, formatDate } = useI18n();
+  const [healthBusyId, setHealthBusyId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -288,8 +290,53 @@ export default function ProjectUpstreamsPage() {
                       })
                     : t('upstreams.authNotConfigured')}
                 </p>
+                <p className="mt-1 text-xs text-muted">
+                  {upstream.healthStatus === 'HEALTHY'
+                    ? t('upstreams.healthHealthy')
+                    : upstream.healthStatus === 'UNHEALTHY'
+                      ? t('upstreams.healthUnhealthy')
+                      : t('upstreams.healthUnknown')}
+                  {' · '}
+                  {upstream.lastHealthCheckAt
+                    ? t('upstreams.healthLastChecked', {
+                        time: formatDate(upstream.lastHealthCheckAt),
+                      })
+                    : t('upstreams.healthNeverChecked')}
+                  {upstream.lastHealthLatencyMs != null
+                    ? ` · ${t('upstreams.healthLatency', {
+                        ms: formatNumber(upstream.lastHealthLatencyMs),
+                      })}`
+                    : ''}
+                </p>
+                {upstream.lastHealthError ? (
+                  <p className="mt-1 text-xs text-danger">
+                    {upstream.lastHealthError}
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={healthBusyId === upstream.id}
+                  onClick={() => {
+                    setHealthBusyId(upstream.id);
+                    runUpstreamHealthCheck(orgId, projectId, upstream.id)
+                      .then(refresh)
+                      .catch((err: unknown) =>
+                        setError(
+                          err instanceof ApiError
+                            ? err.message
+                            : t('common.failed'),
+                        ),
+                      )
+                      .finally(() => setHealthBusyId(null));
+                  }}
+                >
+                  {healthBusyId === upstream.id
+                    ? t('upstreams.checkingHealth')
+                    : t('upstreams.runHealthCheck')}
+                </Button>
                 {upstream.status === 'ACTIVE' ? (
                   <Button
                     size="sm"

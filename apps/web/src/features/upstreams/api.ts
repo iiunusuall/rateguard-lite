@@ -79,3 +79,24 @@ export function deleteUpstream(
     { method: 'DELETE' },
   );
 }
+
+export type UpstreamHealthCheckResult = {
+  healthStatus: UpstreamDto['healthStatus'];
+  lastHealthCheckAt: string;
+  lastHealthSuccessAt: string | null;
+  lastHealthFailureAt: string | null;
+  lastHealthLatencyMs: number | null;
+  lastHealthStatusCode: number | null;
+  lastHealthError: string | null;
+};
+
+export function runUpstreamHealthCheck(
+  orgId: string,
+  projectId: string,
+  upstreamId: string,
+) {
+  return apiFetch<UpstreamHealthCheckResult>(
+    `/v1/organizations/${orgId}/projects/${projectId}/upstreams/${upstreamId}/health-check`,
+    { method: 'POST' },
+  );
+}

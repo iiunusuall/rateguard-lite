@@ -333,6 +333,8 @@ export type UpstreamStatus = 'ACTIVE' | 'INACTIVE';
 
 export type UpstreamAuthMethod = 'NONE' | 'BEARER';
 
+export type UpstreamHealthStatus = 'UNKNOWN' | 'HEALTHY' | 'UNHEALTHY';
+
 export type UpstreamDto = {
   id: string;
   projectId: string;
@@ -347,6 +349,14 @@ export type UpstreamDto = {
   authConfigured: boolean;
   /** Last-4 hint only; never the full secret or ciphertext. */
   authSecretHint: string | null;
+  healthStatus: UpstreamHealthStatus;
+  lastHealthCheckAt: string | null;
+  lastHealthSuccessAt: string | null;
+  lastHealthFailureAt: string | null;
+  lastHealthLatencyMs: number | null;
+  lastHealthStatusCode: number | null;
+  /** Safe failure reason; never includes secrets. */
+  lastHealthError: string | null;
   /** Non-secret configuration notes only. */
   metadata: Record<string, unknown> | null;
   createdAt: string;
