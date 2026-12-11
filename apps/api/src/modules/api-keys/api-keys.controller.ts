@@ -29,29 +29,37 @@ export class ApiKeysController {
   @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
   createInProject(
     @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Body() dto: CreateApiKeyDto,
   ) {
-    return this.apiKeysService.createForProject(user.userId, projectId, dto);
+    return this.apiKeysService.createForProject(
+      user.userId,
+      orgId,
+      projectId,
+      dto,
+    );
   }
 
   @Get('v1/organizations/:orgId/projects/:projectId/api-keys')
   @UseGuards(JwtAuthGuard, OrgRolesGuard)
   listInProject(
     @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
   ) {
-    return this.apiKeysService.listForProject(user.userId, projectId);
+    return this.apiKeysService.listForProject(user.userId, orgId, projectId);
   }
 
   @Get('v1/organizations/:orgId/projects/:projectId/api-keys/:id')
   @UseGuards(JwtAuthGuard, OrgRolesGuard)
   getInProject(
     @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Param('id') id: string,
   ) {
-    return this.apiKeysService.getInProject(user.userId, projectId, id);
+    return this.apiKeysService.getInProject(user.userId, orgId, projectId, id);
   }
 
   @Patch('v1/organizations/:orgId/projects/:projectId/api-keys/:id')
@@ -59,12 +67,14 @@ export class ApiKeysController {
   @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
   updateInProject(
     @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Param('id') id: string,
     @Body() dto: UpdateApiKeyDto,
   ) {
     return this.apiKeysService.updateInProject(
       user.userId,
+      orgId,
       projectId,
       id,
       dto,
@@ -76,10 +86,16 @@ export class ApiKeysController {
   @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
   revokeInProject(
     @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Param('id') id: string,
   ) {
-    return this.apiKeysService.revokeInProject(user.userId, projectId, id);
+    return this.apiKeysService.revokeInProject(
+      user.userId,
+      orgId,
+      projectId,
+      id,
+    );
   }
 
   @Post('v1/organizations/:orgId/projects/:projectId/api-keys/:id/rotate')
@@ -87,10 +103,16 @@ export class ApiKeysController {
   @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.MEMBER)
   rotateInProject(
     @CurrentUser() user: AuthUser,
+    @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Param('id') id: string,
   ) {
-    return this.apiKeysService.rotateInProject(user.userId, projectId, id);
+    return this.apiKeysService.rotateInProject(
+      user.userId,
+      orgId,
+      projectId,
+      id,
+    );
   }
 
   // Legacy flat routes (membership-aware) for transitional clients / e2e

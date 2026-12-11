@@ -49,11 +49,13 @@ export class ApiKeysService {
 
   async createForProject(
     userId: string,
+    orgId: string,
     projectId: string,
     dto: CreateApiKeyDto,
   ) {
     const project = await this.requireProjectMembership(
       userId,
+      orgId,
       projectId,
       KEY_MUTATION_ROLES,
     );
@@ -133,11 +135,16 @@ export class ApiKeysService {
   /** @deprecated Prefer createForProject — kept for transitional clients. */
   async create(userId: string, dto: CreateApiKeyDto) {
     const project = await this.findDefaultProjectForUser(userId);
-    return this.createForProject(userId, project.id, dto);
+    return this.createForProject(
+      userId,
+      project.organizationId,
+      project.id,
+      dto,
+    );
   }
 
-  async listForProject(userId: string, projectId: string) {
-    await this.requireProjectMembership(userId, projectId);
+  async listForProject(userId: string, orgId: string, projectId: string) {
+    await this.requireProjectMembership(userId, orgId, projectId);
     const keys = await this.findManyApiKeys({ projectId });
     return keys.map((key) => this.toPublic(key));
   }
@@ -155,10 +162,11 @@ export class ApiKeysService {
 
   async getInProject(
     userId: string,
+    orgId: string,
     projectId: string,
     id: string,
   ): Promise<PublicApiKey> {
-    const apiKey = await this.findInProjectOrFail(userId, projectId, id);
+    const apiKey = await this.findInProjectOrFail(userId, orgId, projectId, id);
     return this.toPublic(apiKey);
   }
 
@@ -169,11 +177,18 @@ export class ApiKeysService {
 
   async updateInProject(
     userId: string,
+    orgId: string,
     projectId: string,
     id: string,
     dto: UpdateApiKeyDto,
   ) {
-    await this.findInProjectOrFail(userId, projectId, id, KEY_MUTATION_ROLES);
+    await this.findInProjectOrFail(
+      userId,
+      orgId,
+      projectId,
+      id,
+      KEY_MUTATION_ROLES,
+    );
     const schemaReady = await isPolicySchemaReady(this.prisma);
 
     let policyPatch: {
@@ -200,7 +215,9 @@ export class ApiKeysService {
           select: { id: true, shortLimit: true, longLimit: true },
         });
         if (!policy) {
-          throw new NotFoundException('Active policy not found in this project');
+          throw new NotFoundException(
+            'Active policy not found in this project',
+          );
         }
         policyPatch = {
           policyId: policy.id,
@@ -238,12 +255,19 @@ export class ApiKeysService {
       id,
       KEY_MUTATION_ROLES,
     );
-    return this.updateInProject(userId, apiKey.projectId, id, dto);
+    const orgId = await this.organizationIdForProject(apiKey.projectId);
+    return this.updateInProject(userId, orgId, apiKey.projectId, id, dto);
   }
 
-  async revokeInProject(userId: string, projectId: string, id: string) {
+  async revokeInProject(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    id: string,
+  ) {
     const apiKey = await this.findInProjectOrFail(
       userId,
+      orgId,
       projectId,
       id,
       KEY_MUTATION_ROLES,
@@ -258,12 +282,9 @@ export class ApiKeysService {
     });
 
     await this.writeKeyAudit(id, 'REVOKED');
-    const project = await this.prisma.project.findUniqueOrThrow({
-      where: { id: projectId },
-    });
     await this.auditService.write({
       action: 'API_KEY_REVOKED',
-      organizationId: project.organizationId,
+      organizationId: orgId,
       actorUserId: userId,
       entityType: 'ApiKey',
       entityId: id,
@@ -277,11 +298,23 @@ export class ApiKeysService {
       id,
       KEY_MUTATION_ROLES,
     );
-    return this.revokeInProject(userId, apiKey.projectId, id);
+    const orgId = await this.organizationIdForProject(apiKey.projectId);
+    return this.revokeInProject(userId, orgId, apiKey.projectId, id);
   }
 
-  async rotateInProject(userId: string, projectId: string, id: string) {
-    await this.findInProjectOrFail(userId, projectId, id, KEY_MUTATION_ROLES);
+  async rotateInProject(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    id: string,
+  ) {
+    await this.findInProjectOrFail(
+      userId,
+      orgId,
+      projectId,
+      id,
+      KEY_MUTATION_ROLES,
+    );
 
     const { rawKey, keyPrefix } = generateRawApiKey();
     const keyHash = hashApiKey(rawKey);
@@ -294,12 +327,9 @@ export class ApiKeysService {
     });
 
     await this.writeKeyAudit(id, 'ROTATED');
-    const project = await this.prisma.project.findUniqueOrThrow({
-      where: { id: projectId },
-    });
     await this.auditService.write({
       action: 'API_KEY_ROTATED',
-      organizationId: project.organizationId,
+      organizationId: orgId,
       actorUserId: userId,
       entityType: 'ApiKey',
       entityId: id,
@@ -317,7 +347,8 @@ export class ApiKeysService {
       id,
       KEY_MUTATION_ROLES,
     );
-    return this.rotateInProject(userId, apiKey.projectId, id);
+    const orgId = await this.organizationIdForProject(apiKey.projectId);
+    return this.rotateInProject(userId, orgId, apiKey.projectId, id);
   }
 
   async findActiveByRawKey(rawKey: string): Promise<ApiKey | null> {
@@ -527,13 +558,18 @@ export class ApiKeysService {
     return project;
   }
 
+  /**
+   * Bind route orgId ↔ projectId before membership checks (RG-2026-05).
+   * Mismatched or unknown projects return the same NotFound as other modules.
+   */
   private async requireProjectMembership(
     userId: string,
+    orgId: string,
     projectId: string,
     roles?: OrgRole[],
   ) {
-    const project = await this.prisma.project.findUnique({
-      where: { id: projectId },
+    const project = await this.prisma.project.findFirst({
+      where: { id: projectId, organizationId: orgId },
       include: {
         organization: {
           include: {
@@ -562,13 +598,25 @@ export class ApiKeysService {
     return project;
   }
 
+  private async organizationIdForProject(projectId: string): Promise<string> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { organizationId: true },
+    });
+    if (!project) {
+      throw new NotFoundException('Project not found');
+    }
+    return project.organizationId;
+  }
+
   private async findInProjectOrFail(
     userId: string,
+    orgId: string,
     projectId: string,
     id: string,
     roles?: OrgRole[],
   ): Promise<ApiKey> {
-    await this.requireProjectMembership(userId, projectId, roles);
+    await this.requireProjectMembership(userId, orgId, projectId, roles);
     const schemaReady = await isPolicySchemaReady(this.prisma);
 
     if (!schemaReady) {
