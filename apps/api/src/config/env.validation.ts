@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseEncryptionKey } from '../common/crypto/secret-box.util';
 import {
   assertSafeCorsConfiguration,
   assertSafeGatewayLoopbackConfiguration,
@@ -71,6 +72,19 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
     throw new Error(
       'Environment validation failed: RATE_LIMIT_FAIL_OPEN=true cannot be enabled when NODE_ENV=production',
     );
+  }
+
+  // Optional until webhooks or Upstream Bearer auth are configured.
+  // A present but malformed key must fail startup so ciphertext is not written
+  // with a key that cannot be decrypted later.
+  if (data.ENCRYPTION_KEY?.trim()) {
+    try {
+      parseEncryptionKey(data.ENCRYPTION_KEY);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'ENCRYPTION_KEY is invalid';
+      throw new Error(`Environment validation failed: ${message}`);
+    }
   }
 
   return data;

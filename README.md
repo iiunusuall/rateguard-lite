@@ -207,7 +207,7 @@ Critical variables:
 | `REDIS_URL` | Redis |
 | `JWT_SECRET` | Session signing secret |
 | `CORS_ORIGIN` / `WEB_APP_URL` | Browser origin / invite & reset links |
-| `ENCRYPTION_KEY` | Webhook secret encryption (optional until webhooks) |
+| `ENCRYPTION_KEY` | Encrypts webhook signing secrets and Upstream Bearer tokens. Optional until you store either. Must be 32-byte base64 or 64-char hex; a bad value fails startup. |
 | `TRUST_PROXY` | Opt-in reverse-proxy trust for `req.ip` (CLIENT_IP rules + auth throttle). Requires `TRUSTED_PROXIES`. |
 | `TRUSTED_PROXIES` | Comma-separated **edge proxy** IPs/CIDRs (or `loopback` / `linklocal` / `uniquelocal`) when `TRUST_PROXY=true`. IPv4 CIDRs must be `/8` or longer; IPv6 `/16` or longer. `/0`, `*`, covering `/1` pairs, and other “trust all clients” allowlists are rejected. Prefer a single private edge CIDR (e.g. `10.0.0.0/8`) — never list arbitrary public client ranges. |
 | `SMTP_*` | Optional invitation + production password-reset email |
@@ -216,7 +216,7 @@ Never commit real secrets. Do not derive invitation URLs from request `Host` hea
 
 ## Database migrations
 
-Migrations live under `apps/api/prisma/migrations/` (init through `20260322070000_advanced_rate_limiting`).
+Migrations live under `apps/api/prisma/migrations/` (init through `20261211050000_upstream_health`, including `20261211040000_upstream_auth`).
 
 ```bash
 npm run prisma:generate

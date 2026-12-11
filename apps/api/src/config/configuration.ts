@@ -75,8 +75,8 @@ export default () => {
       from: process.env.SMTP_FROM,
     },
     encryption: {
-      // 32-byte key as base64 or 64-char hex. Used to encrypt webhook signing secrets at rest.
-      // Never reuse JWT_SECRET here.
+      // 32-byte key as base64 or 64-char hex. Encrypts webhook signing secrets
+      // and Upstream Bearer tokens at rest. Never reuse JWT_SECRET.
       key: process.env.ENCRYPTION_KEY,
     },
   };

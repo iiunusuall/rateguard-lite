@@ -57,7 +57,7 @@ Register the first account in the UI. Registration creates a personal organizati
 
 ### Optional features
 
-- **Webhooks:** set `ENCRYPTION_KEY` and apply webhook migrations if not already deployed.
+- **Webhooks and Upstream Bearer:** set `ENCRYPTION_KEY` (32-byte base64 or 64-char hex) before storing either secret. Apply migrations through `20261211050000_upstream_health` if they are not already deployed.
 - **Email (invites + production password reset):** configure `SMTP_*` and `WEB_APP_URL`.
 
 ## Production-oriented commands

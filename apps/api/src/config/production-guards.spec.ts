@@ -91,6 +91,25 @@ describe('production-guards', () => {
     ).toThrow(/RATE_LIMIT_FAIL_OPEN/);
   });
 
+  it('validateEnv rejects a malformed ENCRYPTION_KEY at startup', () => {
+    expect(() =>
+      validateEnv({
+        ...baseEnv,
+        ENCRYPTION_KEY: 'not-a-key',
+      }),
+    ).toThrow(/ENCRYPTION_KEY/);
+  });
+
+  it('validateEnv accepts a 32-byte ENCRYPTION_KEY and an unset key', () => {
+    expect(
+      validateEnv({
+        ...baseEnv,
+        ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      }).ENCRYPTION_KEY,
+    ).toBe('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+    expect(validateEnv(baseEnv).ENCRYPTION_KEY).toBeUndefined();
+  });
+
   it('validateEnv allows RATE_LIMIT_FAIL_OPEN outside production', () => {
     const env = validateEnv({
       ...baseEnv,

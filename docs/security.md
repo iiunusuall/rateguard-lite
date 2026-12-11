@@ -63,7 +63,7 @@
 ## Deployment checklist
 
 - TLS terminator in front of API and web
-- Strong unique `JWT_SECRET` (and separate `ENCRYPTION_KEY` if using webhooks)
+- Strong unique `JWT_SECRET` and a separate `ENCRYPTION_KEY` before webhooks or Upstream Bearer tokens (32-byte base64 or 64-char hex; startup rejects a malformed value)
 - Explicit production `CORS_ORIGIN` (never `*`)
 - Restricted database and Redis network exposure
 - SMTP configured if production password-reset email delivery is required

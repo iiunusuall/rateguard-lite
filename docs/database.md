@@ -20,7 +20,7 @@ npm run prisma:deploy
 
 ## Recommended production deploy order
 
-1. Backup PostgreSQL (and escrow `ENCRYPTION_KEY` if webhooks are used).
+1. Backup PostgreSQL (and escrow `ENCRYPTION_KEY` if webhooks or Upstream Bearer tokens are stored).
 2. Ship the new application revision (image or build artifact).
 3. Run migrations **once** as an explicit step:
 
@@ -70,7 +70,16 @@ Or:
 docker exec -i rateguard-postgres psql -U rateguard -d rateguard_lite < backup.sql
 ```
 
-Stop writers (API) before destructive restores. Verify `_prisma_migrations` after restore. If you restore a database that contains encrypted webhook secrets, you must restore the matching `ENCRYPTION_KEY`.
+Stop writers (API) before destructive restores. Verify `_prisma_migrations` after restore. If you restore a database that contains encrypted webhook secrets or Upstream Bearer tokens, you must restore the matching `ENCRYPTION_KEY`.
+
+## Gateway migrations (Phase 10.5)
+
+Apply in filename order with `npm run prisma:deploy` (Prisma records each migration; do not run them out of band):
+
+1. `20261211040000_upstream_auth` — additive `UpstreamAuthMethod` plus encrypted Bearer columns. No plaintext credentials.
+2. `20261211050000_upstream_health` — additive health status columns. Existing upstreams start as `UNKNOWN`.
+
+Fresh databases apply every migration in `apps/api/prisma/migrations/`, including these two after `20261211030000_unique_default_policy_and_pending_invitation`. Upgrades of an existing database that already has earlier migrations apply only the pending files. Do not rewrite those SQL files after they have been applied.
 
 ## Analytics retention
 

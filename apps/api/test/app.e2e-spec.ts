@@ -555,6 +555,7 @@ describe('RateGuard Lite (e2e)', () => {
     let mockServer: Server;
     let mockBaseUrl = '';
     let lastUpstreamHeaders: Record<string, string | string[] | undefined> = {};
+    const flakyHits = new Map<string, number>();
 
     beforeAll(async () => {
       mockServer = createServer((req, res) => {
@@ -562,6 +563,15 @@ describe('RateGuard Lite (e2e)', () => {
         req.on('data', (c) => chunks.push(Buffer.from(c)));
         req.on('end', () => {
           lastUpstreamHeaders = { ...req.headers };
+          const pathOnly = (req.url ?? '/').split('?')[0];
+          if (pathOnly === '/flaky') {
+            const next = (flakyHits.get(pathOnly) ?? 0) + 1;
+            flakyHits.set(pathOnly, next);
+            const status = req.method === 'GET' && next >= 3 ? 200 : 503;
+            res.writeHead(status, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: status === 200, hits: next }));
+            return;
+          }
           if (req.url?.startsWith('/slow')) {
             setTimeout(() => {
               res.writeHead(200, { 'content-type': 'application/json' });
@@ -571,6 +581,20 @@ describe('RateGuard Lite (e2e)', () => {
           }
           if (req.url?.startsWith('/boom')) {
             res.destroy();
+            return;
+          }
+          if (pathOnly === '/protected') {
+            const authorization = req.headers.authorization;
+            if (
+              typeof authorization !== 'string' ||
+              authorization.length === 0
+            ) {
+              res.writeHead(401, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ protected: false }));
+              return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ protected: true }));
             return;
           }
           res.writeHead(201, {
@@ -586,6 +610,7 @@ describe('RateGuard Lite (e2e)', () => {
               body: Buffer.concat(chunks).toString('utf8'),
               forwardedApiKey: req.headers['x-api-key'] ?? null,
               forwardedCookie: req.headers.cookie ?? null,
+              forwardedAuthorization: req.headers.authorization ?? null,
             }),
           );
         });

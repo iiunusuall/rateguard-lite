@@ -33,7 +33,7 @@ Before `docker compose up` (including postgres alone):
 | `JWT_SECRET` | **Yes** (for `api`) | ≥ 32 characters |
 | `CORS_ORIGIN` | Recommended | Default `http://localhost:3001` |
 | `WEB_APP_URL` | Recommended | Invite / password-reset links |
-| `ENCRYPTION_KEY` | If using webhooks | 32-byte key; never reuse `JWT_SECRET` |
+| `ENCRYPTION_KEY` | Before webhooks **or** Upstream Bearer tokens | 32-byte key; never reuse `JWT_SECRET`. A non-empty invalid key fails API startup. |
 | `SMTP_*` | Optional | Invitations + production password-reset email |
 | `PRISMA_MIGRATE_ON_START` | Optional | Default `false` — see migrations below |
 
@@ -76,7 +76,7 @@ docker compose up -d
 ```
 
 3. Set `CORS_ORIGIN` / `WEB_APP_URL` to the URL where you serve the web UI.
-4. Optional: `ENCRYPTION_KEY`, `SMTP_*` for webhooks and email.
+4. Set `ENCRYPTION_KEY` before creating webhooks or Upstream Bearer tokens. `SMTP_*` remains optional for email.
 
 Inside the API container, database/redis hosts are `postgres` and `redis` (override with `API_DATABASE_URL` / `API_REDIS_URL` if needed).
 
