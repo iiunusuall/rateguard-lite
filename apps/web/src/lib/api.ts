@@ -1,8 +1,10 @@
 import type { ApiErrorEnvelope } from '@rateguard/shared';
+import { joinApiUrl, resolveBrowserApiBase } from './api-base';
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ??
-  'http://localhost:3000';
+const API_URL = resolveBrowserApiBase({
+  nodeEnv: process.env.NODE_ENV,
+  nextPublicApiUrl: process.env.NEXT_PUBLIC_API_URL,
+});
 
 export class ApiError extends Error {
   status: number;
@@ -31,7 +33,7 @@ export async function apiFetch<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(joinApiUrl(API_URL, path), {
     method: options.method ?? (options.body ? 'POST' : 'GET'),
     credentials: 'include',
     headers: options.body

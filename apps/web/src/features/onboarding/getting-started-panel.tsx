@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { useI18n } from '@/i18n/provider';
+import { resolveGatewayApiBase } from '@/lib/api-base';
 import {
   buildGatewayQuickstartExamples,
   buildGettingStartedSteps,
@@ -19,9 +20,12 @@ import {
   type GettingStartedStepId,
 } from './getting-started';
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ??
-  'http://localhost:3000';
+/** Public Render (or local) API host for X-API-Key curl — not the cookie proxy base. */
+const GATEWAY_API_BASE = resolveGatewayApiBase({
+  nodeEnv: process.env.NODE_ENV,
+  nextPublicGatewayApiUrl: process.env.NEXT_PUBLIC_GATEWAY_API_URL,
+  nextPublicApiUrl: process.env.NEXT_PUBLIC_API_URL,
+});
 
 const STEP_LABEL: Record<GettingStartedStepId, 'gettingStarted.stepSession' | 'gettingStarted.stepOrg' | 'gettingStarted.stepProject' | 'gettingStarted.stepUpstream' | 'gettingStarted.stepBearer' | 'gettingStarted.stepKey' | 'gettingStarted.stepRequest' | 'gettingStarted.stepAnalytics'> = {
   session: 'gettingStarted.stepSession',
@@ -59,7 +63,7 @@ export function GettingStartedPanel(props: {
     role: props.role,
   });
   const examples = buildGatewayQuickstartExamples({
-    apiBase: API_BASE,
+    apiBase: GATEWAY_API_BASE,
     slug: props.upstreamSlug || 'your-upstream',
   });
   const href: Partial<Record<GettingStartedStepId, string>> = {

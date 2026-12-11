@@ -27,8 +27,19 @@ Default URL: **http://localhost:3001** (API expected on **http://localhost:3000*
 Create `apps/web/.env.local` when you need overrides:
 
 ```bash
+# Local dashboard → Nest on the host (ignored in production builds; those use same-origin /v1)
 NEXT_PUBLIC_API_URL=http://localhost:3000
+
+# Vercel → Render rewrite target (server-only origin, no path). Required when VERCEL=1.
+# RATEGUARD_API_PROXY_ORIGIN=https://your-api.onrender.com
+
+# Public API host for Gateway curl examples (X-API-Key). Not used for cookie sessions.
+# NEXT_PUBLIC_GATEWAY_API_URL=https://your-api.onrender.com
 ```
+
+Production browser calls use relative `/v1/...` (same-origin rewrite). Do not point dashboard cookie auth at an absolute Render URL.
+
+`apps/web/vercel.json` sets `Cache-Control` / `CDN-Cache-Control: no-store` and disables rewrite caching for `/v1/*`.
 
 Do not put SMTP passwords or JWT secrets in the web env — those belong to the API operator environment only.
 

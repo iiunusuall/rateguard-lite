@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolveGatewayApiBase } from '@/lib/api-base';
 import {
   buildGatewayQuickstartExamples,
   buildGettingStartedSteps,
@@ -86,5 +87,19 @@ describe('gateway quickstart examples', () => {
       'Rate limiting temporarily unavailable',
     );
     expect(examples.curl).not.toMatch(/whsec_|Bearer [A-Za-z0-9]/);
+  });
+
+  it('keeps gateway curl origin independent from the relative browser API base', () => {
+    const gatewayBase = resolveGatewayApiBase({
+      nodeEnv: 'production',
+      nextPublicGatewayApiUrl: 'https://demo-api.onrender.com',
+    });
+    expect(gatewayBase).toBe('https://demo-api.onrender.com');
+    const examples = buildGatewayQuickstartExamples({
+      apiBase: gatewayBase,
+      slug: 'billing',
+    });
+    expect(examples.curl).toContain('https://demo-api.onrender.com/v1/gateway/');
+    expect(examples.curl).not.toMatch(/"(?:\/v1\/gateway)/);
   });
 });
