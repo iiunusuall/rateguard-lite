@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
+import localFont from 'next/font/local';
 import { QueryProvider } from '@/components/providers/query-provider';
 import { ToastProvider } from '@/components/ui/toast';
 import { ThemeProvider } from '@/theme/provider';
@@ -8,20 +8,60 @@ import { defaultLocale, localeStorageKey } from '@/i18n/config';
 import { defaultTheme, themeStorageKey } from '@/theme/config';
 import './globals.css';
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: [
+    {
+      path: '../fonts/geist-sans-latin-ext.woff2',
+      weight: '100 900',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/geist-sans-latin.woff2',
+      weight: '100 900',
+      style: 'normal',
+    },
+  ],
   variable: '--font-geist-sans',
-  subsets: ['latin'],
+  display: 'swap',
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: [
+    {
+      path: '../fonts/geist-mono-latin-ext.woff2',
+      weight: '100 900',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/geist-mono-latin.woff2',
+      weight: '100 900',
+      style: 'normal',
+    },
+  ],
   variable: '--font-geist-mono',
-  subsets: ['latin'],
+  display: 'swap',
 });
 
-const vazirmatn = Vazirmatn({
+const vazirmatn = localFont({
+  src: [
+    {
+      path: '../fonts/vazirmatn-arabic.woff2',
+      weight: '400 700',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/vazirmatn-latin-ext.woff2',
+      weight: '400 700',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/vazirmatn-latin.woff2',
+      weight: '400 700',
+      style: 'normal',
+    },
+  ],
   variable: '--font-vazirmatn',
-  subsets: ['arabic', 'latin'],
-  weight: ['400', '500', '600', '700'],
+  display: 'swap',
 });
 
 export const metadata: Metadata = {
