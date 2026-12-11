@@ -78,6 +78,17 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return this.client.get(key);
   }
 
+  /** Set a string value that expires after ttlSeconds (minimum 1). */
+  async setWithTtl(
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<void> {
+    await this.ensureConnected();
+    const ttl = Math.max(1, Math.floor(ttlSeconds));
+    await this.client.set(key, value, 'EX', ttl);
+  }
+
   async ttl(key: string): Promise<number> {
     await this.ensureConnected();
     return this.client.ttl(key);

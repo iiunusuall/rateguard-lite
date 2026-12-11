@@ -55,6 +55,8 @@ model User {
   email              String                    @unique
   name               String?
   passwordHash       String
+  /// Incremented on password reset and as a logout fallback when Redis is down.
+  sessionVersion     Int                       @default(0)
   emailVerifiedAt    DateTime?
   createdAt          DateTime                  @default(now())
   updatedAt          DateTime                  @updatedAt
@@ -114,6 +116,8 @@ model OrganizationInvitation {
   @@index([organizationId, status, createdAt])
   @@index([organizationId, email, status])
   @@index([expiresAt])
+  /// Partial unique index (SQL): one PENDING row per (organizationId, email).
+  /// See migration 20261211030000_unique_default_policy_and_pending_invitation.
 }
 
 model Project {
@@ -231,6 +235,8 @@ model RateLimitPolicy {
 
   @@index([projectId, status])
   @@index([projectId, isDefault])
+  /// Partial unique index (SQL): at most one isDefault=true row per projectId.
+  /// See migration 20261211030000_unique_default_policy_and_pending_invitation.
 }
 
 /// Project-scoped granular limit. When policyId is set, applies only if that policy is active for the key.

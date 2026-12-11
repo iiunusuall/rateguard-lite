@@ -1,7 +1,32 @@
-import { CookieOptions, Response } from 'express';
+import { CookieOptions, Request, Response } from 'express';
 import { SESSION_COOKIE_NAME } from '@rateguard/shared';
 
 export { SESSION_COOKIE_NAME };
+
+/** Opt-in header for clients that need a Bearer token in the JSON body. */
+export const TOKEN_RESPONSE_HEADER = 'x-rateguard-token-response';
+export const TOKEN_RESPONSE_BEARER = 'bearer';
+
+export function wantsBearerTokenInBody(req: Request): boolean {
+  const raw = req.headers[TOKEN_RESPONSE_HEADER];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return (value ?? '').trim().toLowerCase() === TOKEN_RESPONSE_BEARER;
+}
+
+/** Prefer HttpOnly cookie; fall back to Authorization Bearer. */
+export function extractSessionToken(req: Request): string | null {
+  const cookies = req.cookies as Record<string, string> | undefined;
+  const cookieToken = cookies?.[SESSION_COOKIE_NAME];
+  if (cookieToken) {
+    return cookieToken;
+  }
+  const header = req.headers.authorization;
+  if (typeof header === 'string' && header.toLowerCase().startsWith('bearer ')) {
+    const token = header.slice(7).trim();
+    return token.length > 0 ? token : null;
+  }
+  return null;
+}
 
 export function buildSessionCookieOptions(
   nodeEnv: string,

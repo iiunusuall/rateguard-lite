@@ -18,11 +18,17 @@ describe('AuthRateLimitGuard', () => {
   let redis: { incrWithTtl: jest.Mock };
   let configGet: jest.Mock;
 
-  function build(nodeEnv: string, limit = 20) {
+  function build(opts: {
+    nodeEnv?: string;
+    limit?: number;
+    rateLimitFailOpen?: boolean;
+  } = {}) {
+    const { nodeEnv = 'test', limit = 20, rateLimitFailOpen = false } = opts;
     redis = { incrWithTtl: jest.fn() };
     configGet = jest.fn((key: string) => {
       if (key === 'authRateLimitPerMinute') return limit;
       if (key === 'nodeEnv') return nodeEnv;
+      if (key === 'rateLimitFailOpen') return rateLimitFailOpen;
       return undefined;
     });
     return new AuthRateLimitGuard(
@@ -32,21 +38,21 @@ describe('AuthRateLimitGuard', () => {
   }
 
   it('allows requests when Redis is healthy and under the limit', async () => {
-    const guard = build('production');
+    const guard = build({ nodeEnv: 'production' });
     redis.incrWithTtl.mockResolvedValue(1);
     await expect(guard.canActivate(mockContext())).resolves.toBe(true);
   });
 
   it('rejects when the rate limit is exceeded', async () => {
-    const guard = build('production', 2);
+    const guard = build({ nodeEnv: 'production', limit: 2 });
     redis.incrWithTtl.mockResolvedValue(3);
     await expect(guard.canActivate(mockContext())).rejects.toMatchObject({
       status: HttpStatus.TOO_MANY_REQUESTS,
     });
   });
 
-  it('fails closed with 503 in production when Redis is unavailable', async () => {
-    const guard = build('production');
+  it('fails closed with 503 by default when Redis is unavailable', async () => {
+    const guard = build({ nodeEnv: 'development' });
     redis.incrWithTtl.mockRejectedValue(new Error('ECONNREFUSED'));
     try {
       await guard.canActivate(mockContext());
@@ -60,14 +66,14 @@ describe('AuthRateLimitGuard', () => {
     }
   });
 
-  it('fails open with a warning in development when Redis is unavailable', async () => {
-    const guard = build('development');
+  it('fails open only when RATE_LIMIT_FAIL_OPEN is explicitly enabled', async () => {
+    const guard = build({ nodeEnv: 'development', rateLimitFailOpen: true });
     redis.incrWithTtl.mockRejectedValue(new Error('ECONNREFUSED'));
     await expect(guard.canActivate(mockContext())).resolves.toBe(true);
   });
 
   it('recovers to normal limiting after Redis returns', async () => {
-    const guard = build('production', 5);
+    const guard = build({ nodeEnv: 'production', limit: 5 });
     redis.incrWithTtl
       .mockRejectedValueOnce(new Error('down'))
       .mockResolvedValueOnce(1);

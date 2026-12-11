@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -261,6 +262,12 @@ export class RateLimitService {
       }
       const subjectKey = this.ruleSubjectKey(rule, apiKey, context);
       if (!subjectKey) {
+        if (rule.scope === RateLimitRuleScope.CLIENT_IP) {
+          // Matching IP rules must not be silently dropped (ADV / RG-2026-06).
+          throw new ForbiddenException(
+            'Client IP is required to evaluate IP-scoped rate-limit rules',
+          );
+        }
         continue;
       }
       out.push({
@@ -310,7 +317,7 @@ export class RateLimitService {
       case RateLimitRuleScope.CLIENT_IP: {
         const ip = context?.clientIp?.trim();
         if (!ip || ip === 'unknown') {
-          // Without a reliable IP, skip IP rules (do not invent an unbounded shared bucket).
+          // Signal missing subject; caller denies rather than skipping the rule.
           return null;
         }
         return `ip:${ip}`;
@@ -525,9 +532,9 @@ export class RateLimitService {
     limits: EffectiveRateLimits,
     error: unknown,
   ): RateLimitDecision {
-    const nodeEnv = this.config.get<string>('nodeEnv') ?? 'development';
     void error;
-    if (nodeEnv === 'production') {
+    const failOpen = this.config.get<boolean>('rateLimitFailOpen') === true;
+    if (!failOpen) {
       this.logger.warn(
         'API key rate-limit backend unavailable; fail-closed (503)',
       );
@@ -536,7 +543,7 @@ export class RateLimitService {
       );
     }
     this.logger.warn(
-      'API key rate-limit backend unavailable; fail-open (non-production only)',
+      'API key rate-limit backend unavailable; fail-open (RATE_LIMIT_FAIL_OPEN=true)',
     );
     const nowSeconds = Math.floor(Date.now() / 1000);
     return this.toDecision(

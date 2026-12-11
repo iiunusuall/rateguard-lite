@@ -58,9 +58,9 @@ describe('simulatePolicyEvaluation', () => {
 
     expect(result.matchedRules).toHaveLength(1);
     expect(result.matchedRules[0].name).toBe('writes');
-    expect(result.skippedRules.some((r) => r.reason === 'missing_client_ip')).toBe(
-      true,
-    );
+    expect(
+      result.skippedRules.some((r) => r.reason === 'missing_client_ip_would_deny'),
+    ).toBe(true);
   });
 
   it('marks inactive policies in summary', () => {

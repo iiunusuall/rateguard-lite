@@ -1,9 +1,12 @@
 import { ConfigService } from '@nestjs/config';
-import { ServiceUnavailableException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { RateLimitService } from './rate-limit.service';
 import { RedisService } from '../../redis/redis.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ApiKey, ApiKeyStatus } from '@prisma/client';
+import { ApiKey, ApiKeyStatus, RateLimitRuleScope } from '@prisma/client';
 import { FIXED_WINDOW_LUA } from './fixed-window.lua';
 import { MULTI_WINDOW_LUA } from './multi-window.lua';
 import { resetPolicySchemaCacheForTests } from '../policies/policy-schema';
@@ -220,10 +223,7 @@ describe('RateLimitService', () => {
     expect(decision.retryAfterSeconds).toBeLessThanOrEqual(86400);
   });
 
-  it('fails closed with 503 in production when Redis is unavailable', async () => {
-    configGet.mockImplementation((key: string) =>
-      key === 'nodeEnv' ? 'production' : undefined,
-    );
+  it('fails closed with 503 by default when Redis is unavailable', async () => {
     redis.eval.mockRejectedValue(new Error('ECONNREFUSED'));
 
     await expect(service.consume(apiKey)).rejects.toBeInstanceOf(
@@ -231,10 +231,53 @@ describe('RateLimitService', () => {
     );
   });
 
-  it('fails open in non-production when Redis is unavailable', async () => {
+  it('fails open only when RATE_LIMIT_FAIL_OPEN is explicitly enabled', async () => {
+    configGet.mockImplementation((key: string) => {
+      if (key === 'rateLimitFailOpen') return true;
+      if (key === 'nodeEnv') return 'test';
+      return undefined;
+    });
     redis.eval.mockRejectedValue(new Error('ECONNREFUSED'));
     const decision = await service.consume(apiKey);
     expect(decision.allowed).toBe(true);
+  });
+
+  it('denies matching CLIENT_IP rules when client IP is missing', async () => {
+    resetPolicySchemaCacheForTests();
+    resetAdvancedRateLimitSchemaCacheForTests();
+    prisma.$queryRawUnsafe.mockResolvedValue([]);
+    prisma.rateLimitPolicy.findFirst.mockResolvedValueOnce({
+      id: 'pol-ip',
+      projectId: 'project-1',
+      shortLimit: 10,
+      shortWindowSeconds: 60,
+      longLimit: 100,
+      longWindowSeconds: 3600,
+      extraWindows: [],
+      status: 'ACTIVE',
+      isDefault: false,
+    });
+    prisma.rateLimitRule.findMany.mockResolvedValueOnce([
+      {
+        id: 'rule-ip',
+        name: 'per-ip',
+        scope: RateLimitRuleScope.CLIENT_IP,
+        status: 'ACTIVE',
+        priority: 10,
+        limit: 20,
+        windowSeconds: 60,
+        matchMethod: null,
+        matchPathPrefix: null,
+      },
+    ]);
+
+    await expect(
+      service.consume(
+        { ...apiKey, policyId: 'pol-ip' },
+        { method: 'GET', path: '/v1/gateway/x', clientIp: null },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(redis.eval).not.toHaveBeenCalled();
   });
 
   it('peeks current usage without calling Lua/eval', async () => {

@@ -25,7 +25,7 @@ export class AuthRateLimitGuard implements CanActivate {
     const limit = this.configService.get<number>('authRateLimitPerMinute') ?? 20;
     const minuteKey = this.minuteBucket();
     const redisKey = `rl:auth:${ip}:${minuteKey}`;
-    const nodeEnv = this.configService.get<string>('nodeEnv') ?? 'development';
+    const failOpen = this.configService.get<boolean>('rateLimitFailOpen') === true;
 
     try {
       const count = await this.redis.incrWithTtl(redisKey, 120);
@@ -45,12 +45,12 @@ export class AuthRateLimitGuard implements CanActivate {
       }
 
       // Never expose Redis connection details or stacks to clients.
-      this.logger.warn(
-        'Auth rate limit backend unavailable; applying fail-closed policy for production and fail-open with warning for non-production',
-      );
       void error;
 
-      if (nodeEnv === 'production') {
+      if (!failOpen) {
+        this.logger.warn(
+          'Auth rate limit backend unavailable; fail-closed (503)',
+        );
         throw new HttpException(
           {
             statusCode: HttpStatus.SERVICE_UNAVAILABLE,
@@ -62,9 +62,8 @@ export class AuthRateLimitGuard implements CanActivate {
         );
       }
 
-      // Development / test: preserve a practical workflow when Redis is down.
       this.logger.warn(
-        'Auth rate limit skipped because Redis is unavailable (non-production only)',
+        'Auth rate limit skipped because Redis is unavailable (RATE_LIMIT_FAIL_OPEN=true)',
       );
     }
 

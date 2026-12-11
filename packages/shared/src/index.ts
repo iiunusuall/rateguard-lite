@@ -38,9 +38,14 @@ export type AuthSessionUser = {
 
 export type AuthSessionResponse = {
   user: AuthSessionUser;
-  /** Present for API/Bearer clients; browser sessions use HttpOnly cookie. */
+  /** Present only when the client opts in via X-RateGuard-Token-Response: bearer. */
   accessToken?: string;
   tokenType?: 'Bearer';
+};
+
+/** Enumeration-safe register acknowledgement (never includes a session). */
+export type AuthRegisterResponse = {
+  message: string;
 };
 
 /** @deprecated Prefer AuthSessionResponse — kept for transitional clients. */

@@ -1,16 +1,19 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
 import { UsersService } from '../users/users.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
+import { RedisService } from '../../redis/redis.service';
 import type { MailLocale } from '../mail/mail.types';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -19,6 +22,42 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 
 const GENERIC_FORGOT_MESSAGE =
   'If an account exists for that email, password reset instructions will be processed.';
+
+/** Enumeration-safe registration acknowledgement (no account-existence signal). */
+export const GENERIC_REGISTER_MESSAGE =
+  'If this email is available, your account was created. Sign in to continue.';
+
+export const REVOKED_JTI_KEY_PREFIX = 'auth:revoked:jti:';
+
+export type AuthSessionPayload = {
+  accessToken: string;
+  tokenType: 'Bearer';
+  user: { id: string; email: string; name: string | null };
+};
+
+export type RegisterResult = {
+  message: string;
+};
+
+/** True only for email uniqueness conflicts (not unrelated DB errors). */
+export function isEmailUniqueConflict(error: unknown): boolean {
+  if (error instanceof ConflictException) {
+    return true;
+  }
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  ) {
+    const target = error.meta?.target;
+    const fields = Array.isArray(target)
+      ? target.map(String)
+      : typeof target === 'string'
+        ? [target]
+        : [];
+    return fields.some((field) => field === 'email');
+  }
+  return false;
+}
 
 @Injectable()
 export class AuthService {
@@ -31,24 +70,45 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly mailService: MailService,
+    private readonly redis: RedisService,
   ) {}
 
-  async register(dto: RegisterDto) {
-    const user = await this.usersService.create(
-      dto.email,
-      dto.password,
-      dto.name,
-    );
-    await this.auditService.write({
-      action: 'USER_REGISTERED',
-      actorUserId: user.id,
-      entityType: 'User',
-      entityId: user.id,
-    });
-    return this.buildAuthResponse(user.id, user.email, user.name);
+  async register(dto: RegisterDto): Promise<RegisterResult> {
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const existing = await this.usersService.findByEmail(normalizedEmail);
+
+    // Always pay bcrypt cost before branching so timing is closer across paths.
+    const passwordHash = await this.usersService.hashPassword(dto.password);
+
+    if (existing) {
+      // No session is ever issued from registration (ADV-01).
+      return { message: GENERIC_REGISTER_MESSAGE };
+    }
+
+    try {
+      const user = await this.usersService.createWithPasswordHash(
+        normalizedEmail,
+        passwordHash,
+        dto.name,
+      );
+      await this.auditService.write({
+        action: 'USER_REGISTERED',
+        actorUserId: user.id,
+        entityType: 'User',
+        entityId: user.id,
+      });
+      // Account created; caller must sign in separately — never return a JWT here.
+      return { message: GENERIC_REGISTER_MESSAGE };
+    } catch (error) {
+      // Unique email race (ConflictException or Prisma P2002 on email).
+      if (isEmailUniqueConflict(error)) {
+        return { message: GENERIC_REGISTER_MESSAGE };
+      }
+      throw error;
+    }
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto): Promise<AuthSessionPayload> {
     const user = await this.usersService.findByEmail(dto.email);
     if (!user) {
       throw new UnauthorizedException('Invalid credentials');
@@ -66,7 +126,12 @@ export class AuthService {
       entityId: user.id,
     });
 
-    return this.buildAuthResponse(user.id, user.email, user.name);
+    return this.buildAuthResponse(
+      user.id,
+      user.email,
+      user.name,
+      user.sessionVersion,
+    );
   }
 
   async me(userId: string) {
@@ -75,6 +140,74 @@ export class AuthService {
       throw new UnauthorizedException();
     }
     return { user: this.usersService.toSessionUser(user) };
+  }
+
+  /**
+   * Revoke sessions for the authenticated user.
+   *
+   * Authoritative control: increment User.sessionVersion (invalidates ALL
+   * outstanding JWTs for that user across every API instance).
+   *
+   * Optional: Redis jti denylist as a fast-path optimization only — logout
+   * security must not depend on Redis reads.
+   */
+  async logout(rawToken: string | null | undefined): Promise<void> {
+    if (!rawToken) {
+      return;
+    }
+
+    let payload: { sub?: string; jti?: string; exp?: number };
+    try {
+      payload = this.jwtService.verify(rawToken) as {
+        sub?: string;
+        jti?: string;
+        exp?: number;
+      };
+    } catch {
+      return;
+    }
+
+    if (!payload.sub) {
+      return;
+    }
+
+    // Persistent revocation (required). Propagates to every instance via DB.
+    await this.usersService.bumpSessionVersion(payload.sub);
+
+    // Best-effort jti denylist — ignore Redis failures.
+    if (payload.jti) {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const ttlSeconds = Math.max(
+        1,
+        (payload.exp ?? nowSeconds) - nowSeconds,
+      );
+      try {
+        await this.redis.setWithTtl(
+          `${REVOKED_JTI_KEY_PREFIX}${payload.jti}`,
+          '1',
+          ttlSeconds,
+        );
+      } catch (error) {
+        this.logger.warn(
+          'Optional JWT jti denylist write failed after sessionVersion bump (details redacted)',
+        );
+        void error;
+      }
+    }
+  }
+
+  /** Optional fast-path; Redis outages must not re-enable revoked sessions. */
+  async isJwtRevoked(jti: string): Promise<boolean> {
+    try {
+      const value = await this.redis.get(`${REVOKED_JTI_KEY_PREFIX}${jti}`);
+      return value != null;
+    } catch (error) {
+      this.logger.warn(
+        'Optional JWT jti denylist read failed; relying on sessionVersion',
+      );
+      void error;
+      return false;
+    }
   }
 
   async forgotPassword(dto: ForgotPasswordDto) {
@@ -186,10 +319,14 @@ export class AuthService {
     userId: string,
     email: string,
     name: string | null,
-  ): { accessToken: string; tokenType: 'Bearer'; user: { id: string; email: string; name: string | null } } {
+    sessionVersion: number,
+  ): AuthSessionPayload {
+    const jti = randomBytes(16).toString('hex');
     const accessToken = this.jwtService.sign({
       sub: userId,
       email,
+      sv: sessionVersion,
+      jti,
     });
 
     return {

@@ -150,7 +150,8 @@ function ruleSubjectKey(
     case 'CLIENT_IP': {
       const ip = sample.clientIp?.trim();
       if (!ip || ip === 'unknown') {
-        return { key: null, reason: 'missing_client_ip' };
+        // Gateway denies matching CLIENT_IP rules when IP is absent.
+        return { key: null, reason: 'missing_client_ip_would_deny' };
       }
       return { key: `ip:${ip}` };
     }
