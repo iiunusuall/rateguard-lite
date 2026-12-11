@@ -14,7 +14,12 @@ Authoritative placeholders live in the root `.env.example`. Do not commit real `
 | `JWT_EXPIRES_IN` | e.g. `1h` |
 | `CORS_ORIGIN` | Explicit web origin(s), e.g. `http://localhost:3001`. **Must not be `*` in production** (startup fails). Comma-separated allowlist supported. |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | Auth endpoint throttle per IP. In production, Redis outages fail closed (503). |
-| `TRUST_PROXY` | Optional `true` to trust one reverse-proxy hop for `req.ip` (CLIENT_IP rate-limit rules). Default off. |
+| `TRUST_PROXY` | Optional `true` to trust `X-Forwarded-For` for `req.ip` (CLIENT_IP rate-limit + auth throttle). Default off. **Requires `TRUSTED_PROXIES`.** Bare hop-count trust is rejected at startup. |
+| `TRUSTED_PROXIES` | Comma-separated proxy IPs/CIDRs (or Express named ranges `loopback`, `linklocal`, `uniquelocal`). Required when `TRUST_PROXY=true`. Rejects `*`, individual CIDRs broader than **IPv4 `/8`** or **IPv6 `/16`**, and combinations that collectively cover an entire address family (e.g. `0.0.0.0/1,128.0.0.0/1`). Documented private ranges such as `10.0.0.0/8` remain allowed. Named `linklocal` / `uniquelocal` keep Express semantics (broad private/link-local peer sets) — prefer pinning the edge LB CIDR in production. |
+
+### Migration notes (`TRUST_PROXY`)
+
+If you previously set only `TRUST_PROXY=true`, startup will now fail until you add `TRUSTED_PROXIES` listing your edge proxy addresses (for example the Docker/Kubernetes ingress CIDR, or `loopback` for a local reverse proxy on the same host). Without both settings, RateGuard uses the TCP peer address and ignores forwarded headers. Over-broad allowlists (`/0`, `/1`, covering pairs, or unions of `/8`s that fill all of IPv4) are rejected at startup.
 
 ## Gateway
 

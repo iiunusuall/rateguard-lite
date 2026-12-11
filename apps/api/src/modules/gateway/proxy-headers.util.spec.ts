@@ -4,14 +4,14 @@ import {
 } from './proxy-headers.util';
 
 describe('proxy-headers.util', () => {
-  it('strips hop-by-hop and RateGuard credential headers', () => {
+  it('strips hop-by-hop, RateGuard credentials, and inbound Authorization by default', () => {
     const headers = buildUpstreamRequestHeaders({
       host: 'gateway.local',
       connection: 'keep-alive',
       'x-api-key': 'rg_live_secret',
       cookie: 'rg_session=abc',
       'content-type': 'application/json',
-      authorization: 'Bearer upstream-token',
+      authorization: 'Bearer caller-token',
       'x-request-id': 'abc-123',
     });
 
@@ -19,9 +19,52 @@ describe('proxy-headers.util', () => {
     expect(headers.connection).toBeUndefined();
     expect(headers['x-api-key']).toBeUndefined();
     expect(headers.cookie).toBeUndefined();
+    expect(headers.authorization).toBeUndefined();
     expect(headers['content-type']).toBe('application/json');
-    expect(headers.authorization).toBe('Bearer upstream-token');
     expect(headers['x-request-id']).toBe('abc-123');
+  });
+
+  it('strips Authorization regardless of header casing', () => {
+    const headers = buildUpstreamRequestHeaders({
+      Authorization: 'Bearer Mixed-Case',
+      'Content-Type': 'text/plain',
+    });
+
+    expect(headers.authorization).toBeUndefined();
+    expect(headers['content-type']).toBe('text/plain');
+  });
+
+  it('strips duplicate Authorization array values from the caller', () => {
+    // Node's IncomingHttpHeaders types `authorization` as string, but runtime
+    // parsers may surface duplicate header values as string[].
+    const headers = buildUpstreamRequestHeaders({
+      authorization: ['Bearer one', 'Bearer two'],
+      accept: 'application/json',
+    } as unknown as import('http').IncomingHttpHeaders);
+
+    expect(headers.authorization).toBeUndefined();
+    expect(headers.accept).toBe('application/json');
+  });
+
+  it('applies explicitly configured upstream Authorization after stripping the caller', () => {
+    const headers = buildUpstreamRequestHeaders(
+      {
+        authorization: 'Bearer caller-must-not-win',
+        'x-request-id': 'rid',
+      },
+      { configuredAuthorization: 'Bearer upstream-configured' },
+    );
+
+    expect(headers.authorization).toBe('Bearer upstream-configured');
+    expect(headers['x-request-id']).toBe('rid');
+  });
+
+  it('does not let empty configured Authorization reintroduce the caller value', () => {
+    const headers = buildUpstreamRequestHeaders(
+      { authorization: 'Bearer caller' },
+      { configuredAuthorization: '   ' },
+    );
+    expect(headers.authorization).toBeUndefined();
   });
 
   it('filters hop-by-hop response headers', () => {

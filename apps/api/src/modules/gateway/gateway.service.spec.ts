@@ -139,6 +139,7 @@ describe('GatewayService', () => {
       headers: {
         'content-type': 'application/json',
         'x-api-key': 'should-not-forward',
+        authorization: 'Bearer caller-must-not-forward',
         'x-request-id': 'req-1',
       },
       body: { hello: 'world' },
@@ -162,6 +163,7 @@ describe('GatewayService', () => {
     expect(lastRequest.url).toBe('/echo?x=1');
     expect(lastRequest.body).toBe(JSON.stringify({ hello: 'world' }));
     expect(lastRequest.headers?.['x-api-key']).toBeUndefined();
+    expect(lastRequest.headers?.authorization).toBeUndefined();
     expect(lastRequest.headers?.['x-request-id']).toBe('req-1');
   });
 

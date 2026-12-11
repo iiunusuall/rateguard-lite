@@ -45,11 +45,69 @@ function parseIpv4(hostname: string): number[] | null {
   return normalized.split('.').map((part) => Number(part));
 }
 
+function dottedQuadFromBytes(
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+): string | null {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return null;
+  }
+  return `${a}.${b}.${c}.${d}`;
+}
+
+/**
+ * Extract the embedded IPv4 address from an IPv4-mapped IPv6 literal.
+ *
+ * Node's URL parser rewrites forms like `[::ffff:127.0.0.1]` to hex hextets
+ * (`::ffff:7f00:1`). Both dotted and hex embeddings must map back to IPv4 so
+ * the existing private/reserved IPv4 denylist can evaluate them.
+ */
+export function extractIpv4FromMappedIpv6(hostname: string): string | null {
+  const lower = normalizeIpHostname(hostname).toLowerCase();
+
+  const dotted =
+    /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(lower) ??
+    /^(?:0:){5}ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(lower);
+  if (dotted) {
+    const parts = dotted[1].split('.').map((part) => Number(part));
+    return dottedQuadFromBytes(parts[0], parts[1], parts[2], parts[3]);
+  }
+
+  const hex =
+    /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower) ??
+    /^(?:0:){5}ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
+  if (hex) {
+    const hi = Number.parseInt(hex[1], 16);
+    const lo = Number.parseInt(hex[2], 16);
+    if (Number.isNaN(hi) || Number.isNaN(lo)) return null;
+    return dottedQuadFromBytes(
+      (hi >> 8) & 0xff,
+      hi & 0xff,
+      (lo >> 8) & 0xff,
+      lo & 0xff,
+    );
+  }
+
+  return null;
+}
+
+function isIpv6UnspecifiedOrMulticast(hostname: string): boolean {
+  const lower = normalizeIpHostname(hostname).toLowerCase();
+  if (isIP(lower) !== 6) return false;
+  if (lower === '::' || lower === '0:0:0:0:0:0:0:0') return true;
+  // ff00::/8 — first hextet is ff00–ffff (e.g. ff02::1).
+  const firstHextet = lower.split(':').find((part) => part.length > 0);
+  return Boolean(firstHextet && /^ff[0-9a-f]{2}$/.test(firstHextet));
+}
+
 export function isLoopbackIp(hostname: string): boolean {
   const lower = normalizeIpHostname(hostname).toLowerCase();
   if (lower === '::1' || lower === '0:0:0:0:0:0:0:1') return true;
-  if (lower.startsWith('::ffff:')) {
-    return isLoopbackIp(lower.slice('::ffff:'.length));
+  const mappedIpv4 = extractIpv4FromMappedIpv6(hostname);
+  if (mappedIpv4) {
+    return isLoopbackIp(mappedIpv4);
   }
   const parts = parseIpv4(hostname);
   if (!parts || parts.length !== 4 || parts.some((n) => Number.isNaN(n))) {
@@ -61,11 +119,17 @@ export function isLoopbackIp(hostname: string): boolean {
 export function isPrivateOrReservedIp(hostname: string): boolean {
   const lower = normalizeIpHostname(hostname).toLowerCase();
   if (isLoopbackIp(hostname)) return true;
+
+  const mappedIpv4 = extractIpv4FromMappedIpv6(hostname);
+  if (mappedIpv4) {
+    return isPrivateOrReservedIp(mappedIpv4);
+  }
+
   if (lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
     return true;
   }
-  if (lower.startsWith('::ffff:')) {
-    return isPrivateOrReservedIp(lower.slice('::ffff:'.length));
+  if (isIpv6UnspecifiedOrMulticast(hostname)) {
+    return true;
   }
 
   const parts = parseIpv4(hostname);

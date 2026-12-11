@@ -73,6 +73,58 @@ describe('ssrf.util', () => {
     expect(isPrivateOrReservedIp('[::1]')).toBe(true);
   });
 
+  it('rejects IPv4-mapped IPv6 literals after URL normalization', () => {
+    // Node rewrites dotted mapped forms to hex hextets; assert against that path.
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::ffff:127.0.0.1]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::ffff:169.254.169.254]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::ffff:10.0.0.1]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::ffff:192.168.1.10]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+
+    // Hex embeddings Node produces (and explicit hex inputs).
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::ffff:7f00:1]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::ffff:a9fe:a9fe]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::ffff:a00:1]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+
+    expect(isPrivateOrReservedIp('::ffff:7f00:1')).toBe(true);
+    expect(isPrivateOrReservedIp('::ffff:a9fe:a9fe')).toBe(true);
+    expect(isPrivateOrReservedIp('::ffff:8.8.8.8')).toBe(false);
+    expect(isPrivateOrReservedIp('::ffff:0808:0808')).toBe(false);
+  });
+
+  it('rejects unspecified and multicast IPv6 literals', () => {
+    expect(() => assertSafeUpstreamUrlSyntax('http://[::]/')).toThrow(
+      UnsafeUpstreamUrlError,
+    );
+    expect(() => assertSafeUpstreamUrlSyntax('http://[ff02::1]/')).toThrow(
+      UnsafeUpstreamUrlError,
+    );
+  });
+
+  it('allows ordinary public IPv4 and IPv6 literals', () => {
+    expect(
+      assertSafeUpstreamUrlSyntax('http://203.0.113.50/health').hostname,
+    ).toBe('203.0.113.50');
+    expect(
+      assertSafeUpstreamUrlSyntax('https://[2001:db8::1]/callback').hostname,
+    ).toBe('[2001:db8::1]');
+    expect(isPrivateOrReservedIp('203.0.113.50')).toBe(false);
+    expect(isPrivateOrReservedIp('2001:db8::1')).toBe(false);
+  });
+
   it('joins base URL, path, and query safely', () => {
     expect(joinUpstreamUrl('https://api.example.com/base', 'users/1', 'x=1')).toBe(
       'https://api.example.com/base/users/1?x=1',

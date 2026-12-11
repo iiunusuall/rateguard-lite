@@ -13,8 +13,25 @@ const HOP_BY_HOP = new Set([
   'content-length',
 ]);
 
-/** Never forward RateGuard credentials or browser session cookies upstream. */
-const BLOCKED_REQUEST = new Set(['x-api-key', 'cookie', 'set-cookie']);
+/**
+ * Never forward RateGuard credentials, browser session cookies, or the caller's
+ * Authorization (RG-2026-10). Upstream auth must be applied only via
+ * {@link BuildUpstreamHeadersOptions.configuredAuthorization}.
+ */
+const BLOCKED_REQUEST = new Set([
+  'x-api-key',
+  'cookie',
+  'set-cookie',
+  'authorization',
+]);
+
+export type BuildUpstreamHeadersOptions = {
+  /**
+   * Explicit Authorization value configured for the upstream by RateGuard.
+   * Never sourced from the inbound request. Caller Authorization cannot override this.
+   */
+  configuredAuthorization?: string;
+};
 
 /**
  * Upstream rate-limit headers use the same names as RateGuard's own limits.
@@ -30,6 +47,7 @@ function isUpstreamRateLimitHeader(name: string): boolean {
 
 export function buildUpstreamRequestHeaders(
   incoming: IncomingHttpHeaders,
+  options?: BuildUpstreamHeadersOptions,
 ): Record<string, string> {
   const headers: Record<string, string> = {};
 
@@ -43,6 +61,12 @@ export function buildUpstreamRequestHeaders(
       continue;
     }
     headers[name] = Array.isArray(value) ? value.join(', ') : String(value);
+  }
+
+  const configured = options?.configuredAuthorization?.trim();
+  if (configured) {
+    // Always applied after the inbound pass so caller Authorization cannot win.
+    headers.authorization = configured;
   }
 
   return headers;

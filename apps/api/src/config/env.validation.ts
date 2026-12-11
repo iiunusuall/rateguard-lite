@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   assertSafeCorsConfiguration,
   assertSafeGatewayLoopbackConfiguration,
+  assertSafeTrustProxyConfiguration,
 } from './production-guards';
 
 const envSchema = z.object({
@@ -28,6 +29,13 @@ const envSchema = z.object({
   SMTP_FROM: z.string().optional(),
   ENCRYPTION_KEY: z.string().optional(),
   TRUST_PROXY: z.enum(['true', 'false']).optional(),
+  /**
+   * Required when TRUST_PROXY=true. Comma-separated proxy IPs/CIDRs
+   * (or Express named ranges: loopback, linklocal, uniquelocal).
+   */
+  TRUSTED_PROXIES: z.string().optional(),
+  /** Explicit local/dev opt-in only. Rejected when NODE_ENV=production. */
+  RATE_LIMIT_FAIL_OPEN: z.enum(['true', 'false']).optional(),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
@@ -48,10 +56,21 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
       data.NODE_ENV,
       data.GATEWAY_ALLOW_LOOPBACK,
     );
+    assertSafeTrustProxyConfiguration(
+      data.NODE_ENV,
+      data.TRUST_PROXY,
+      data.TRUSTED_PROXIES,
+    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Unsafe production configuration';
     throw new Error(`Environment validation failed: ${message}`);
+  }
+
+  if (data.NODE_ENV === 'production' && data.RATE_LIMIT_FAIL_OPEN === 'true') {
+    throw new Error(
+      'Environment validation failed: RATE_LIMIT_FAIL_OPEN=true cannot be enabled when NODE_ENV=production',
+    );
   }
 
   return data;

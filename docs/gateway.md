@@ -45,7 +45,8 @@ Path after the slug is forwarded to the upstream base URL.
 - Connections are **IP-pinned** to the validated addresses. The original hostname is kept for TLS SNI, certificate checks, and `Host`. Redirects are not followed.
 - `GATEWAY_ALLOW_LOOPBACK=true` is for local automated tests only and **cannot be set in production**.
 - Upstream response bodies are capped by `GATEWAY_MAX_BODY_BYTES`.
-- Hop-by-hop headers, cookies, and `X-API-Key` are not forwarded.
-- Upstream credentials are not stored by RateGuard Lite in the current design.
+- Hop-by-hop headers, cookies, `X-API-Key`, and inbound `Authorization` are not forwarded.
+- Upstream credentials are not stored by RateGuard Lite in the current design. If upstream Authorization is added later, it must be applied only as an explicit configured value — never from the caller.
+- Client IP for `CLIENT_IP` rules uses Express `req.ip`. Enable `TRUST_PROXY=true` only with `TRUSTED_PROXIES` allowlisting the edge proxy; otherwise forwarded headers are ignored.
 
 Non-production Swagger UI: `http://localhost:3000/docs`.

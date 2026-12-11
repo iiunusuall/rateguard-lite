@@ -13,14 +13,17 @@ import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 import {
   assertSafeCorsConfiguration,
   assertSafeGatewayLoopbackConfiguration,
+  assertSafeTrustProxyConfiguration,
   resolveCorsOriginOption,
+  resolveExpressTrustProxySetting,
 } from './config/production-guards';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   const config = app.get(ConfigService);
   const nodeEnv = config.get<string>('nodeEnv') ?? 'development';
-  const corsOrigin = config.get<string>('corsOrigin') ?? 'http://localhost:3001';
+  const corsOrigin =
+    config.get<string>('corsOrigin') ?? 'http://localhost:3001';
   const maxBodyBytes =
     config.get<number>('gateway.maxBodyBytes') ?? 1024 * 1024;
 
@@ -31,14 +34,25 @@ async function bootstrap() {
     process.env.GATEWAY_ALLOW_LOOPBACK,
   );
 
-  // Optional reverse-proxy trust for req.ip (granular CLIENT_IP rate rules).
-  // Never enable blindly in production without a trusted edge proxy.
+  // Reverse-proxy trust for req.ip (CLIENT_IP rules). Requires TRUSTED_PROXIES
+  // allowlist — never a bare hop count. Canonicalize IPv4-mapped IPv6 so
+  // Express/proxy-addr sees the same semantics validation approved (H1).
   const trustProxy = config.get<boolean>('trustProxy') === true;
-  if (trustProxy) {
+  const trustedProxies = config.get<string[]>('trustedProxies') ?? [];
+  const canonicalTrustedProxies = assertSafeTrustProxyConfiguration(
+    nodeEnv,
+    trustProxy ? 'true' : 'false',
+    trustedProxies.join(','),
+  );
+  const expressTrust = resolveExpressTrustProxySetting(
+    trustProxy,
+    canonicalTrustedProxies,
+  );
+  if (expressTrust !== false) {
     const expressApp = app.getHttpAdapter().getInstance() as {
       set?: (setting: string, value: unknown) => void;
     };
-    expressApp.set?.('trust proxy', 1);
+    expressApp.set?.('trust proxy', expressTrust);
   }
 
   app.use(helmet());

@@ -47,7 +47,7 @@ Project rules (`RateLimitRule`) add more windows:
 |-------|-----------------|
 | `API_KEY` | The calling API key |
 | `USER` | Key owner `userId` |
-| `CLIENT_IP` | Express `req.ip` (enable `TRUST_PROXY=true` only behind a trusted reverse proxy) |
+| `CLIENT_IP` | Express `req.ip` (enable `TRUST_PROXY=true` **and** `TRUSTED_PROXIES=<proxy CIDRs>` behind a trusted reverse proxy) |
 | `ENDPOINT` | Method + path prefix |
 
 **Matching:** optional `matchMethod` and `matchPathPrefix`.
@@ -105,7 +105,7 @@ On gateway / protected routes:
 
 ## Security
 
-- Do not trust `X-Forwarded-For` unless `TRUST_PROXY=true` behind a trusted edge.
+- Do not trust `X-Forwarded-For` unless `TRUST_PROXY=true` with an explicit `TRUSTED_PROXIES` allowlist for the edge.
 - Limits are server-side only; clients cannot opt out.
 - Headers never expose Redis keys or secrets.
 - Organization/project isolation is preserved via key → project → policy/rule scoping.
