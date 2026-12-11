@@ -108,3 +108,73 @@ jobs:
         run: npm run build:web
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+
+  # Isolated disposable Postgres — keeps the default unit-test job from paying
+  # for real concurrency suites on every run. Those specs stay skipped unless
+  # RATEGUARD_PG_CONCURRENCY=1; REQUIRED fails the job if the gate is missing.
+  pg-concurrency:
+    name: PostgreSQL concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci_password_not_for_prod
+          # Must match resolveDisposableDatabaseUrl('rateguard_phase10101').
+          POSTGRES_DB: rateguard_phase10101
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d rateguard_phase10101"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # CI-only placeholders — never reuse for real deployments.
+      DATABASE_URL: postgresql://ci:ci_password_not_for_prod@localhost:5432/rateguard_phase10101?schema=public
+      RATEGUARD_PG_CONCURRENCY: '1'
+      RATEGUARD_PG_CONCURRENCY_REQUIRED: '1'
+      JWT_SECRET: ci-only-jwt-secret-32chars-min!!
+      JWT_EXPIRES_IN: 1h
+      CORS_ORIGIN: http://localhost:3001
+      WEB_APP_URL: http://localhost:3001
+      # 32 zero bytes as base64 — CI fixture only.
+      ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build:shared
+
+      - name: Generate Prisma Client
+        run: npm run prisma:generate
+
+      - name: Apply Prisma migrations (disposable concurrency database)
+        run: npm run prisma:deploy
+
+      - name: Assert concurrency gate is enabled
+        run: |
+          test "${RATEGUARD_PG_CONCURRENCY}" = "1"
+          test "${RATEGUARD_PG_CONCURRENCY_REQUIRED}" = "1"
+
+      - name: API PostgreSQL concurrency tests
+        # Narrow pattern keeps this job on the two real-PG concurrency suites only.
+        run: >-
+          npm run test -w @rateguard/api --
+          --ci --runInBand --forceExit
+          --testPathPattern='invitation-concurrency|default-policy-concurrency'

@@ -58,6 +58,19 @@ export function createDisposablePrisma(databaseUrl: string): {
   };
 }
 
+/**
+ * Opt-in gate for real-PostgreSQL concurrency specs.
+ * Unit-test CI leaves the flag unset so those suites stay skipped.
+ * Dedicated integration CI sets RATEGUARD_PG_CONCURRENCY=1 and
+ * RATEGUARD_PG_CONCURRENCY_REQUIRED=1 so a missing flag fails the job
+ * instead of silently skipping.
+ */
 export function concurrencyPgEnabled(): boolean {
-  return process.env.RATEGUARD_PG_CONCURRENCY === '1';
+  const enabled = process.env.RATEGUARD_PG_CONCURRENCY === '1';
+  if (process.env.RATEGUARD_PG_CONCURRENCY_REQUIRED === '1' && !enabled) {
+    throw new Error(
+      'RATEGUARD_PG_CONCURRENCY_REQUIRED=1 but RATEGUARD_PG_CONCURRENCY is not 1',
+    );
+  }
+  return enabled;
 }

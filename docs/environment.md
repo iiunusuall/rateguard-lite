@@ -78,3 +78,5 @@ Configured in `apps/web` env (for example `.env.local`), not via SMTP secrets.
 ## CI
 
 GitHub Actions supplies isolated temporary `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `ENCRYPTION_KEY` values for tests only. Never reuse CI fixtures in production.
+
+The **PostgreSQL concurrency** job uses a disposable database named `rateguard_phase10101` with `RATEGUARD_PG_CONCURRENCY=1` and `RATEGUARD_PG_CONCURRENCY_REQUIRED=1`. The default unit-test job leaves those flags unset so concurrency specs stay skipped there.
