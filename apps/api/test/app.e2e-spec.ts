@@ -1174,6 +1174,62 @@ describe('RateGuard Lite (e2e)', () => {
           events.filter((e) => e.rateLimited).length,
         );
 
+        const latency = await request(app.getHttpServer())
+          .get(`${base}/latency?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(latency.status).toBe(200);
+        expect(latency.body.samples).toBeGreaterThan(0);
+        expect(latency.body.averageMs).toEqual(expect.any(Number));
+        expect(latency.body.p50Ms).toEqual(expect.any(Number));
+        expect(latency.body.p95Ms).toEqual(expect.any(Number));
+        expect(latency.body.p99Ms).toEqual(expect.any(Number));
+        expect(latency.body.minMs).toEqual(expect.any(Number));
+        expect(latency.body.maxMs).toEqual(expect.any(Number));
+        expect(latency.body.minMs).toBeLessThanOrEqual(latency.body.p50Ms);
+        expect(latency.body.p50Ms).toBeLessThanOrEqual(latency.body.p95Ms);
+        expect(latency.body.p95Ms).toBeLessThanOrEqual(latency.body.p99Ms);
+        expect(latency.body.p99Ms).toBeLessThanOrEqual(latency.body.maxMs);
+
+        const latencyTrend = await request(app.getHttpServer())
+          .get(`${base}/latency-trend?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(latencyTrend.status).toBe(200);
+        expect(latencyTrend.body.bucketHours).toBe(1);
+        expect(Array.isArray(latencyTrend.body.points)).toBe(true);
+        expect(
+          (latencyTrend.body.points as Array<{ samples: number }>).some(
+            (point) => point.samples > 0,
+          ),
+        ).toBe(true);
+
+        const endpoints = await request(app.getHttpServer())
+          .get(`${base}/endpoints?range=24h&page=1&pageSize=50`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(endpoints.status).toBe(200);
+        expect(endpoints.body.page).toBe(1);
+        expect(endpoints.body.pageSize).toBe(50);
+        expect(endpoints.body.total).toBeGreaterThan(0);
+        expect(Array.isArray(endpoints.body.items)).toBe(true);
+        expect(endpoints.body.items[0]).toEqual(
+          expect.objectContaining({
+            method: expect.any(String),
+            path: expect.any(String),
+            total: expect.any(Number),
+            successful: expect.any(Number),
+            failed: expect.any(Number),
+            rateLimited: expect.any(Number),
+          }),
+        );
+        const endpointRequestSum = (
+          endpoints.body.items as Array<{ total: number }>
+        ).reduce((sum, item) => sum + item.total, 0);
+        expect(endpointRequestSum).toBe(events.length);
+
+        const endpointsBadPage = await request(app.getHttpServer())
+          .get(`${base}/endpoints?range=24h&page=0`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(endpointsBadPage.status).toBe(400);
+
         const activityPage1 = await request(app.getHttpServer())
           .get(`${base}/activity?range=24h&page=1&pageSize=2`)
           .set('Authorization', `Bearer ${token}`);
@@ -1235,6 +1291,16 @@ describe('RateGuard Lite (e2e)', () => {
           .set('Authorization', `Bearer ${outsiderToken}`);
         expect(crossTenant.status).toBe(403);
 
+        const crossTenantLatency = await request(app.getHttpServer())
+          .get(`${base}/latency?range=24h`)
+          .set('Authorization', `Bearer ${outsiderToken}`);
+        expect(crossTenantLatency.status).toBe(403);
+
+        const crossTenantEndpoints = await request(app.getHttpServer())
+          .get(`${base}/endpoints?range=24h`)
+          .set('Authorization', `Bearer ${outsiderToken}`);
+        expect(crossTenantEndpoints.status).toBe(403);
+
         const crossTenantExport = await request(app.getHttpServer())
           .get(`${base}/export?format=json&range=24h`)
           .set('Authorization', `Bearer ${outsiderToken}`);
@@ -1265,6 +1331,16 @@ describe('RateGuard Lite (e2e)', () => {
           .set('Authorization', `Bearer ${memberToken}`);
         expect(memberDeniedOverview.status).toBe(403);
 
+        const memberDeniedLatency = await request(app.getHttpServer())
+          .get(`${base}/latency?range=24h`)
+          .set('Authorization', `Bearer ${memberToken}`);
+        expect(memberDeniedLatency.status).toBe(403);
+
+        const memberDeniedEndpoints = await request(app.getHttpServer())
+          .get(`${base}/endpoints?range=24h`)
+          .set('Authorization', `Bearer ${memberToken}`);
+        expect(memberDeniedEndpoints.status).toBe(403);
+
         const memberDeniedUsageOverview = await request(app.getHttpServer())
           .get(
             `/v1/organizations/${orgId}/projects/${projectId}/usage/overview`,
@@ -1281,6 +1357,11 @@ describe('RateGuard Lite (e2e)', () => {
           .get(`${base}/overview?range=24h`)
           .set('Authorization', `Bearer ${token}`);
         expect(ownerStillAllowed.status).toBe(200);
+
+        const ownerLatencyAllowed = await request(app.getHttpServer())
+          .get(`${base}/latency-trend?range=24h`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(ownerLatencyAllowed.status).toBe(200);
       } finally {
         await new Promise<void>((resolve, reject) => {
           mockServer?.close((err) => (err ? reject(err) : resolve()));
