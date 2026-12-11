@@ -52,6 +52,7 @@ See [rate-limits.md](./rate-limits.md) for ENDPOINT `matchPathPrefix` semantics 
 - On-demand Upstream health checks (`POST .../upstreams/:id/health-check`) reuse the same SSRF DNS pinning and pinned HTTP stack. Health starts as `UNKNOWN` until the first probe; secrets are never returned in diagnostics.
 - Bounded resilience (in-process, per Upstream): GET/HEAD/OPTIONS may retry transport failures and HTTP 502/503/504 with exponential backoff + jitter (max 3 attempts / ~2s). POST/PUT/PATCH/DELETE are never retried. A per-Upstream circuit breaker (`CLOSED` / `OPEN` / `HALF_OPEN`) fail-fasts with 503 when open so one bad Upstream cannot stall others.
   - Circuit state is **process-local** (in-memory). Multiple API instances do **not** share circuit state.
+  - Multi-replica / shared-store coordination is **not** a supported requirement of the current architecture. Each API process maintains its own breaker map; adding Redis (or similar) coordination would be a deliberate design change, not a silent fix.
   - `HALF_OPEN` does **not** guarantee single-probe serialization: when the breaker leaves `OPEN`, multiple concurrent requests in that process may reach the Upstream during recovery. This is an accepted limitation of the current single-process implementation.
 - Client IP for `CLIENT_IP` rules uses Express `req.ip`. Enable `TRUST_PROXY=true` only with `TRUSTED_PROXIES` allowlisting the edge proxy; otherwise forwarded headers are ignored.
 

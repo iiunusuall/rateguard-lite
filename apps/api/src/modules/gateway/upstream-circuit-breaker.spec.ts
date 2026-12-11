@@ -44,4 +44,30 @@ describe('UpstreamCircuitBreakerRegistry', () => {
     registry.recordFailure('u', 61);
     expect(registry.getState('u', 61)).toBe('OPEN');
   });
+
+  it('keeps circuit state process-local (separate registries do not share state)', () => {
+    const left = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 1,
+      openMs: 30_000,
+    });
+    const right = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 1,
+      openMs: 30_000,
+    });
+    left.recordFailure('shared-upstream', 1);
+    expect(left.getState('shared-upstream', 1)).toBe('OPEN');
+    expect(right.getState('shared-upstream', 1)).toBe('CLOSED');
+    expect(right.tryAcquire('shared-upstream', 1)).toBe(true);
+  });
+
+  it('allows multiple HALF_OPEN acquires in one process (documented limitation)', () => {
+    const registry = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 1,
+      openMs: 10,
+    });
+    registry.recordFailure('u', 0);
+    expect(registry.getState('u', 20)).toBe('HALF_OPEN');
+    expect(registry.tryAcquire('u', 20)).toBe(true);
+    expect(registry.tryAcquire('u', 20)).toBe(true);
+  });
 });

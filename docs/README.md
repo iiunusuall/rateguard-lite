@@ -9,6 +9,7 @@ Start with the [root README](../README.md) for product overview and quick start.
 | [environment.md](environment.md) | Environment variables |
 | [docker.md](docker.md) | Docker Compose services |
 | [database.md](database.md) | Migrations, backup, restore |
+| [production-migrations.md](production-migrations.md) | Production migrate runbook (through normalized invitation uniqueness) |
 | [gateway.md](gateway.md) | Proxy usage |
 | [api-keys.md](api-keys.md) | Key lifecycle |
 | [rate-limits.md](rate-limits.md) | Policies, multi-window / burst / quotas / rules (Phase 7) |
