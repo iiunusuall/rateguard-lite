@@ -6,6 +6,9 @@
 - Only SHA-256 hashes are stored.
 - Acceptance links are built from trusted `WEB_APP_URL` (not request Host headers).
 - Resend rotates the token and invalidates the previous link.
+- Invite emails are application-normalized with trim + lower-case before insert.
+- PostgreSQL enforces at most one **PENDING** invitation per `(organizationId, lower(btrim(email)))` (see `docs/database.md` Phase 10.10.1). Non-pending rows (ACCEPTED / REVOKED) are outside that partial unique index. The same normalized email may exist as PENDING in different organizations.
+- Before applying `20261211100000_pending_invitation_normalized_email`, run the read-only preflight query in `docs/database.md`. Resolve any legacy case/whitespace duplicates deliberately; the migration fails closed and does not rewrite rows. That migration has not been applied to Production by the development workflow.
 
 ## Sharing without SMTP (recommended for most self-hosted installs)
 

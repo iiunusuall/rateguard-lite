@@ -129,8 +129,11 @@ model OrganizationInvitation {
   @@index([organizationId, status, createdAt])
   @@index([organizationId, email, status])
   @@index([expiresAt])
-  /// Partial unique index (SQL): one PENDING row per (organizationId, email).
-  /// See migration 20261211030000_unique_default_policy_and_pending_invitation.
+  /// Partial unique indexes (SQL only; not expressible in Prisma schema):
+  /// - one PENDING row per (organizationId, email)
+  ///   → 20261211030000_unique_default_policy_and_pending_invitation
+  /// - one PENDING row per (organizationId, lower(btrim(email)))
+  ///   → 20261211100000_pending_invitation_normalized_email
 }
 
 model Project {

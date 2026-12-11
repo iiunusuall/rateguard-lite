@@ -20,18 +20,65 @@ import {
 } from './invitation.util';
 import { canInviteRole } from './membership-permissions';
 
-/** Map only the pending (org, email) unique index — not tokenHash collisions. */
-function isPendingInviteUniqueConflict(error: unknown): boolean {
+/**
+ * Prisma 7 + driver adapter puts unique-index identity under
+ * meta.driverAdapterError.cause.constraint.index (not meta.target).
+ * Older shapes may still use meta.target / meta.constraint.
+ */
+function pendingInviteUniqueConstraintName(
+  meta: Record<string, unknown> | undefined,
+): string {
+  if (!meta) {
+    return '';
+  }
+  const adapterCause = (
+    meta.driverAdapterError as
+      | { cause?: { constraint?: { index?: unknown; fields?: unknown } } }
+      | undefined
+  )?.cause;
+  const adapterIndex = adapterCause?.constraint?.index;
+  if (typeof adapterIndex === 'string' && adapterIndex.length > 0) {
+    return adapterIndex;
+  }
+  if (typeof meta.constraint === 'string') {
+    return meta.constraint;
+  }
+  if (typeof meta.target === 'string') {
+    return meta.target;
+  }
+  return '';
+}
+
+/**
+ * Map only pending-invitation (org, email) uniqueness conflicts — not tokenHash
+ * or unrelated P2002. Matches the exact-email and normalized-email partial
+ * unique indexes (…one_pending_per_org_email… / …_norm…).
+ */
+export function isPendingInviteUniqueConflict(error: unknown): boolean {
   if (
     !(error instanceof Prisma.PrismaClientKnownRequestError) ||
     error.code !== 'P2002'
   ) {
     return false;
   }
-  const target = error.meta?.target;
+  const meta = error.meta as Record<string, unknown> | undefined;
+  const target = meta?.target;
   if (Array.isArray(target)) {
     const fields = target.map(String);
+    if (fields.some((field) => field.includes('tokenHash'))) {
+      return false;
+    }
     return fields.includes('organizationId') && fields.includes('email');
+  }
+
+  const constraint = pendingInviteUniqueConstraintName(meta);
+  if (constraint.includes('tokenHash')) {
+    return false;
+  }
+  // Partial / expression unique indexes surface as the index name with the
+  // PrismaPg adapter (meta.target is undefined).
+  if (constraint.includes('one_pending_per_org_email')) {
+    return true;
   }
   if (typeof target === 'string') {
     return (
@@ -40,17 +87,7 @@ function isPendingInviteUniqueConflict(error: unknown): boolean {
       !target.includes('tokenHash')
     );
   }
-  // Partial unique index names may appear without a field list; accept the
-  // known index name, otherwise rethrow for unexpected unique violations.
-  const metaConstraint = (error.meta as { constraint?: unknown } | undefined)
-    ?.constraint;
-  const constraint =
-    typeof metaConstraint === 'string'
-      ? metaConstraint
-      : typeof target === 'string'
-        ? target
-        : '';
-  return constraint.includes('one_pending_per_org_email');
+  return false;
 }
 
 @Injectable()
@@ -108,9 +145,10 @@ export class InvitationsService {
       Date.now() + Math.max(expiresDays, 1) * 24 * 60 * 60 * 1000,
     );
 
-    // One PENDING row per (org, email) is enforced by a partial unique index
-    // (RG-2026-12). Revoke expired PENDING rows first so a legitimate re-invite
-    // after expiry is not blocked by the uniqueness constraint.
+    // One PENDING row per (org, normalized email) is enforced by partial unique
+    // indexes (RG-2026-12 exact email; RG-2026-13 lower(btrim(email))).
+    // Revoke expired PENDING rows first so a legitimate re-invite after expiry
+    // is not blocked by the uniqueness constraint.
     let invitation;
     try {
       invitation = await this.prisma.$transaction(async (tx) => {

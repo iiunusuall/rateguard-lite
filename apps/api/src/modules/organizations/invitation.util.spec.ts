@@ -7,8 +7,18 @@ import {
 } from './invitation.util';
 
 describe('invitation.util', () => {
-  it('normalizes emails', () => {
+  it('normalizes emails for case and surrounding whitespace', () => {
     expect(normalizeInviteEmail('  Dev@Example.COM ')).toBe('dev@example.com');
+    expect(normalizeInviteEmail('ADMIN@EXAMPLE.COM')).toBe('admin@example.com');
+    expect(normalizeInviteEmail('\tuser@example.com\n')).toBe(
+      'user@example.com',
+    );
+  });
+
+  it('treats case and space variants as the same invite identity', () => {
+    expect(normalizeInviteEmail('  A@B.com')).toBe(
+      normalizeInviteEmail('a@b.com  '),
+    );
   });
 
   it('hashes tokens deterministically and compares safely', () => {

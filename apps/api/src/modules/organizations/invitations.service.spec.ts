@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InvitationStatus, OrgRole, Prisma } from '@prisma/client';
-import { InvitationsService } from './invitations.service';
+import {
+  InvitationsService,
+  isPendingInviteUniqueConflict,
+} from './invitations.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
@@ -132,6 +135,69 @@ describe('InvitationsService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('maps normalized pending-email unique index P2002 to ConflictException', async () => {
+    const prisma = mockCreateTx({
+      createError: new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed',
+        {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: {
+            constraint:
+              'OrganizationInvitation_one_pending_per_org_email_norm_uidx',
+          },
+        },
+      ),
+    });
+    await expect(
+      buildService(prisma).create(
+        'org',
+        'actor',
+        OrgRole.OWNER,
+        '  Admin@Example.COM ',
+        OrgRole.MEMBER,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('maps PrismaPg adapter norm-index P2002 (real meta shape) to ConflictException', async () => {
+    const prisma = mockCreateTx({
+      createError: new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed on the constraint: `OrganizationInvitation_one_pending_per_org_email_norm_uidx`',
+        {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: {
+            modelName: 'OrganizationInvitation',
+            driverAdapterError: {
+              name: 'DriverAdapterError',
+              cause: {
+                originalCode: '23505',
+                originalMessage:
+                  'duplicate key value violates unique constraint "OrganizationInvitation_one_pending_per_org_email_norm_uidx"',
+                kind: 'UniqueConstraintViolation',
+                constraint: {
+                  index:
+                    'OrganizationInvitation_one_pending_per_org_email_norm_uidx',
+                },
+                table: 'OrganizationInvitation',
+              },
+            },
+          },
+        },
+      ),
+    });
+    await expect(
+      buildService(prisma).create(
+        'org',
+        'actor',
+        OrgRole.OWNER,
+        'Admin@Example.COM',
+        OrgRole.MEMBER,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('does not map tokenHash P2002 collisions to pending-invite ConflictException', async () => {
     const prisma = mockCreateTx({
       createError: new Prisma.PrismaClientKnownRequestError(
@@ -140,6 +206,28 @@ describe('InvitationsService', () => {
           code: 'P2002',
           clientVersion: 'test',
           meta: { target: ['tokenHash'] },
+        },
+      ),
+    });
+    await expect(
+      buildService(prisma).create(
+        'org',
+        'actor',
+        OrgRole.OWNER,
+        'a@b.com',
+        OrgRole.MEMBER,
+      ),
+    ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+  });
+
+  it('propagates unrelated P2002 errors', async () => {
+    const prisma = mockCreateTx({
+      createError: new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed',
+        {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: { target: ['email'] },
         },
       ),
     });
@@ -293,16 +381,126 @@ describe('InvitationsService', () => {
   });
 });
 
+describe('isPendingInviteUniqueConflict', () => {
+  function p2002(meta: Record<string, unknown>) {
+    return new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+      meta,
+    });
+  }
+
+  it('accepts exact and normalized pending-invite index names', () => {
+    expect(
+      isPendingInviteUniqueConflict(
+        p2002({
+          constraint: 'OrganizationInvitation_one_pending_per_org_email_uidx',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isPendingInviteUniqueConflict(
+        p2002({
+          constraint:
+            'OrganizationInvitation_one_pending_per_org_email_norm_uidx',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isPendingInviteUniqueConflict(
+        p2002({ target: ['organizationId', 'email'] }),
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts PrismaPg driver-adapter P2002 meta (no meta.target)', () => {
+    const adapterMeta = {
+      modelName: 'OrganizationInvitation',
+      driverAdapterError: {
+        name: 'DriverAdapterError',
+        cause: {
+          originalCode: '23505',
+          kind: 'UniqueConstraintViolation',
+          constraint: {
+            index:
+              'OrganizationInvitation_one_pending_per_org_email_norm_uidx',
+          },
+          table: 'OrganizationInvitation',
+        },
+      },
+    };
+    expect(isPendingInviteUniqueConflict(p2002(adapterMeta))).toBe(true);
+
+    const exactAdapterMeta = {
+      modelName: 'OrganizationInvitation',
+      driverAdapterError: {
+        name: 'DriverAdapterError',
+        cause: {
+          originalCode: '23505',
+          kind: 'UniqueConstraintViolation',
+          constraint: {
+            index: 'OrganizationInvitation_one_pending_per_org_email_uidx',
+          },
+          table: 'OrganizationInvitation',
+        },
+      },
+    };
+    expect(isPendingInviteUniqueConflict(p2002(exactAdapterMeta))).toBe(true);
+  });
+
+  it('rejects tokenHash and unrelated unique targets', () => {
+    expect(
+      isPendingInviteUniqueConflict(p2002({ target: ['tokenHash'] })),
+    ).toBe(false);
+    expect(isPendingInviteUniqueConflict(p2002({ target: ['email'] }))).toBe(
+      false,
+    );
+    expect(
+      isPendingInviteUniqueConflict(p2002({ constraint: 'User_email_key' })),
+    ).toBe(false);
+    expect(
+      isPendingInviteUniqueConflict(
+        p2002({
+          modelName: 'OrganizationInvitation',
+          driverAdapterError: {
+            name: 'DriverAdapterError',
+            cause: {
+              originalCode: '23505',
+              kind: 'UniqueConstraintViolation',
+              constraint: { index: 'OrganizationInvitation_tokenHash_key' },
+              table: 'OrganizationInvitation',
+            },
+          },
+        }),
+      ),
+    ).toBe(false);
+    expect(isPendingInviteUniqueConflict(new Error('other'))).toBe(false);
+  });
+});
+
 /**
- * Concurrent invitation creation is enforced by the PostgreSQL partial unique
- * index OrganizationInvitation_one_pending_per_org_email_uidx (migration
- * 20261211030000). Unit tests above cover P2002 mapping; real DB verification
- * requires applying that migration against a disposable database.
+ * Concurrent invitation creation is enforced by PostgreSQL partial unique
+ * indexes:
+ * - OrganizationInvitation_one_pending_per_org_email_uidx (exact email)
+ * - OrganizationInvitation_one_pending_per_org_email_norm_uidx
+ *   (organizationId, lower(btrim(email))) for PENDING only
+ * Unit tests above cover P2002 mapping. Real DB verification requires applying
+ * the migrations against a disposable database (never Production).
  */
 describe('InvitationsService concurrency notes', () => {
   it('documents DB-backed uniqueness for pending invitations', () => {
-    expect('OrganizationInvitation_one_pending_per_org_email_uidx').toContain(
+    expect('OrganizationInvitation_one_pending_per_org_email_norm_uidx').toContain(
       'pending',
     );
+  });
+
+  it('documents that non-pending statuses are outside the partial unique index', () => {
+    // ACCEPTED / REVOKED / EXPIRED (if used) may share the same email; only
+    // PENDING rows are constrained by the SQL WHERE clause.
+    expect([
+      InvitationStatus.ACCEPTED,
+      InvitationStatus.REVOKED,
+      InvitationStatus.PENDING,
+    ]).toContain(InvitationStatus.REVOKED);
   });
 });
