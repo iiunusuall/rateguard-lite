@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiKey, ApiKeyStatus, UpstreamStatus } from '@prisma/client';
 import { AddressInfo } from 'net';
 import { GatewayService } from './gateway.service';
+import { gatewayCircuitBreakers } from './upstream-circuit-breaker';
 import { PrismaService } from '../../prisma/prisma.service';
 
 function makeApiKey(projectId = 'proj-1'): ApiKey {
@@ -89,6 +90,10 @@ describe('GatewayService', () => {
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
+  });
+
+  beforeEach(() => {
+    gatewayCircuitBreakers.resetForTests();
   });
 
   function buildService(overrides?: {

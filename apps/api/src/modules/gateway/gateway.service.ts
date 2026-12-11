@@ -22,16 +22,22 @@ import {
 } from '../../common/crypto/secret-box.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GatewayEndpointPathError } from './gateway-endpoint-path.util';
-import { buildUpstreamRequestHeaders, filterUpstreamResponseHeaders } from './proxy-headers.util';
 import {
-  ResponseTooLargeError,
-  pinnedHttpRequest,
-} from './pinned-http.util';
+  DEFAULT_GATEWAY_RETRY_POLICY,
+  computeRetryDelayMs,
+  shouldRetryAttempt,
+} from './gateway-retry.util';
+import {
+  buildUpstreamRequestHeaders,
+  filterUpstreamResponseHeaders,
+} from './proxy-headers.util';
+import { ResponseTooLargeError, pinnedHttpRequest } from './pinned-http.util';
 import {
   UnsafeUpstreamUrlError,
   joinUpstreamUrl,
   resolveAndValidateUpstreamUrl,
 } from './ssrf.util';
+import { gatewayCircuitBreakers } from './upstream-circuit-breaker';
 
 export type GatewayProxyResult = {
   status: number;
@@ -63,7 +69,9 @@ export class GatewayService {
       },
     });
     if (!upstream) {
-      throw new NotFoundException('Active upstream not found for this API key project');
+      throw new NotFoundException(
+        'Active upstream not found for this API key project',
+      );
     }
     return upstream;
   }
@@ -78,6 +86,8 @@ export class GatewayService {
       apiKey.projectId,
       upstreamSlug,
     );
+
+    this.assertCircuitAllows(upstream.id);
 
     const allowLoopback =
       this.config.get<boolean>('gateway.allowLoopback') === true;
@@ -124,47 +134,110 @@ export class GatewayService {
       60_000,
     );
     const startedAt = Date.now();
+    const policy = DEFAULT_GATEWAY_RETRY_POLICY;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let attempt = 0;
 
-    try {
-      const response = await pinnedHttpRequest(targetUrl, {
-        method,
-        headers,
-        body,
-        signal: controller.signal,
-        addresses,
-        maxResponseBytes,
-        throwOnOversized: true,
-      });
+    while (true) {
+      this.assertCircuitAllows(upstream.id);
 
-      return {
-        status: response.statusCode,
-        headers: filterUpstreamResponseHeaders(
-          this.toFetchHeaders(response.headers),
-        ),
-        body: response.body,
-        upstreamId: upstream.id,
-        upstreamSlug: upstream.slug,
-        latencyMs: Date.now() - startedAt,
-      };
-    } catch (error: unknown) {
-      if (error instanceof ResponseTooLargeError) {
-        throw new BadGatewayException('Upstream response too large');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await pinnedHttpRequest(targetUrl, {
+          method,
+          headers,
+          body,
+          signal: controller.signal,
+          addresses,
+          maxResponseBytes,
+          throwOnOversized: true,
+        });
+
+        const status = response.statusCode;
+        if (
+          shouldRetryAttempt({
+            method,
+            attempt,
+            elapsedMs: Date.now() - startedAt,
+            policy,
+            kind: 'status',
+            statusCode: status,
+          })
+        ) {
+          gatewayCircuitBreakers.recordFailure(upstream.id);
+          attempt += 1;
+          await this.sleep(computeRetryDelayMs(attempt - 1, policy));
+          continue;
+        }
+
+        if (status >= 500) {
+          gatewayCircuitBreakers.recordFailure(upstream.id);
+        } else {
+          gatewayCircuitBreakers.recordSuccess(upstream.id);
+        }
+
+        return {
+          status,
+          headers: filterUpstreamResponseHeaders(
+            this.toFetchHeaders(response.headers),
+          ),
+          body: response.body,
+          upstreamId: upstream.id,
+          upstreamSlug: upstream.slug,
+          latencyMs: Date.now() - startedAt,
+        };
+      } catch (error: unknown) {
+        if (error instanceof ResponseTooLargeError) {
+          throw new BadGatewayException('Upstream response too large');
+        }
+
+        gatewayCircuitBreakers.recordFailure(upstream.id);
+
+        if (
+          shouldRetryAttempt({
+            method,
+            attempt,
+            elapsedMs: Date.now() - startedAt,
+            policy,
+            kind: 'transport',
+          })
+        ) {
+          attempt += 1;
+          await this.sleep(computeRetryDelayMs(attempt - 1, policy));
+          continue;
+        }
+
+        if (this.isTimeoutError(error)) {
+          throw new GatewayTimeoutException('Upstream request timed out');
+        }
+        this.logger.warn(
+          `Upstream request failed for slug=${upstreamSlug}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+        throw new ServiceUnavailableException('Upstream service unavailable');
+      } finally {
+        clearTimeout(timer);
       }
-      if (this.isTimeoutError(error)) {
-        throw new GatewayTimeoutException('Upstream request timed out');
-      }
-      this.logger.warn(
-        `Upstream request failed for slug=${upstreamSlug}: ${
-          error instanceof Error ? error.message : 'unknown error'
-        }`,
-      );
-      throw new ServiceUnavailableException('Upstream service unavailable');
-    } finally {
-      clearTimeout(timer);
     }
+  }
+
+  private assertCircuitAllows(upstreamId: string): void {
+    if (gatewayCircuitBreakers.tryAcquire(upstreamId)) {
+      return;
+    }
+    const retryAfter = gatewayCircuitBreakers.retryAfterSeconds(upstreamId);
+    throw new ServiceUnavailableException({
+      statusCode: 503,
+      message: 'Upstream circuit open',
+      error: 'Service Unavailable',
+      retryAfter,
+    });
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private toFetchHeaders(
@@ -186,16 +259,51 @@ export class GatewayService {
 
   private isTimeoutError(error: unknown): boolean {
     if (!error || typeof error !== 'object') return false;
-    const name = 'name' in error ? String((error as { name: unknown }).name) : '';
-    const code = 'code' in error ? String((error as { code: unknown }).code) : '';
-    const message =
-      'message' in error ? String((error as { message: unknown }).message) : '';
+    const record = error as Record<string, unknown>;
+    const name = 'name' in record ? String(record.name) : '';
+    const code = 'code' in record ? String(record.code) : '';
+    const message = 'message' in record ? String(record.message) : '';
     return (
       name === 'AbortError' ||
       name === 'TimeoutError' ||
       code === 'ABORT_ERR' ||
       /aborted|timeout/i.test(message)
     );
+  }
+
+  /**
+   * Decrypt upstream Bearer credential for the outbound request only.
+   * Never logs or returns the plaintext. Caller Authorization is ignored.
+   */
+  private resolveConfiguredAuthorization(
+    upstream: Upstream,
+  ): string | undefined {
+    if (
+      upstream.authMethod !== UpstreamAuthMethod.BEARER ||
+      !upstream.authSecretEnc
+    ) {
+      return undefined;
+    }
+    try {
+      const key = parseEncryptionKey(this.config.get<string>('encryption.key'));
+      const token = decryptSecret(upstream.authSecretEnc, key).trim();
+      if (!token) {
+        throw new BadGatewayException(
+          'Upstream authentication is misconfigured',
+        );
+      }
+      return `Bearer ${token.replace(/^Bearer\s+/i, '')}`;
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+      this.logger.warn(
+        `Unable to decrypt upstream auth for slug=${upstream.slug}: ${
+          error instanceof SecretBoxError ? error.message : 'decrypt_failed'
+        }`,
+      );
+      throw new BadGatewayException('Upstream authentication is unavailable');
+    }
   }
 
   private serializeBody(

@@ -1725,6 +1725,83 @@ it('runs on-demand upstream health checks with SSRF and tenant isolation', async
       expect(crossTenant.status).toBe(403);
     }, 60000);
 
+it('retries idempotent upstream 503s with per-upstream circuit isolation', async () => {
+      expect(infrastructureReady).toBe(true);
+      expect(upstreamSchemaReady).toBe(true);
+
+      const email = `gw-retry-${Date.now()}@e2e.rateguard.test`;
+      const password = 'password123';
+      const token = await registerAndLoginBearer(
+        email,
+        password,
+        'Retry User',
+      );
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${token}`);
+      const orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+      const projects = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects`)
+        .set('Authorization', `Bearer ${token}`);
+      const projectId = projects.body[0].id as string;
+
+      const upstream = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Retry Mock',
+          slug: 'retry-mock',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 3000,
+        });
+      expect([200, 201]).toContain(upstream.status);
+
+      const other = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Other Mock',
+          slug: 'other-mock',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 3000,
+        });
+      expect([200, 201]).toContain(other.status);
+
+      const key = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'retry-key',
+          requestsPerMinute: 120,
+          requestsPerDay: 5000,
+        });
+      createdApiKeyIds.add(key.body.id);
+      const rawKey = key.body.rawKey as string;
+
+      const retried = await request(app.getHttpServer())
+        .get('/v1/gateway/retry-mock/flaky')
+        .set('X-API-Key', rawKey);
+      expect(retried.status).toBe(200);
+      expect(retried.body.ok).toBe(true);
+      expect(retried.body.hits).toBe(3);
+
+      // POST must not retry the flaky 503 path
+      flakyHits.clear();
+      const postOnce = await request(app.getHttpServer())
+        .post('/v1/gateway/retry-mock/flaky')
+        .set('X-API-Key', rawKey)
+        .send({ n: 1 });
+      expect(postOnce.status).toBe(503);
+      expect(flakyHits.get('/flaky')).toBe(1);
+
+      const healthyOther = await request(app.getHttpServer())
+        .get('/v1/gateway/other-mock/ok')
+        .set('X-API-Key', rawKey);
+      expect([200, 201]).toContain(healthyOther.status);
+    }, 60000);
+
   });
 
   describe('Phase 5A invitations & membership (requires invitations migration)', () => {

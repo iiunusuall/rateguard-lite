@@ -1,0 +1,47 @@
+import { UpstreamCircuitBreakerRegistry } from './upstream-circuit-breaker';
+
+describe('UpstreamCircuitBreakerRegistry', () => {
+  it('opens after consecutive failures and isolates upstreams', () => {
+    const registry = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 3,
+      openMs: 1_000,
+    });
+
+    expect(registry.tryAcquire('a')).toBe(true);
+    registry.recordFailure('a', 1_000);
+    registry.recordFailure('a', 1_001);
+    expect(registry.getState('a')).toBe('CLOSED');
+    registry.recordFailure('a', 1_002);
+    expect(registry.getState('a', 1_002)).toBe('OPEN');
+    expect(registry.tryAcquire('a', 1_002)).toBe(false);
+
+    // Unrelated upstream remains closed.
+    expect(registry.tryAcquire('b', 1_002)).toBe(true);
+    expect(registry.getState('b')).toBe('CLOSED');
+  });
+
+  it('transitions OPEN → HALF_OPEN → CLOSED on success', () => {
+    const registry = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 2,
+      openMs: 100,
+    });
+    registry.recordFailure('u', 0);
+    registry.recordFailure('u', 1);
+    expect(registry.getState('u', 1)).toBe('OPEN');
+    expect(registry.getState('u', 150)).toBe('HALF_OPEN');
+    expect(registry.tryAcquire('u', 150)).toBe(true);
+    registry.recordSuccess('u');
+    expect(registry.getState('u', 160)).toBe('CLOSED');
+  });
+
+  it('re-opens from HALF_OPEN on failure', () => {
+    const registry = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 1,
+      openMs: 50,
+    });
+    registry.recordFailure('u', 0);
+    expect(registry.getState('u', 60)).toBe('HALF_OPEN');
+    registry.recordFailure('u', 61);
+    expect(registry.getState('u', 61)).toBe('OPEN');
+  });
+});
