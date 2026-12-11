@@ -81,6 +81,10 @@ Apply in filename order with `npm run prisma:deploy` (Prisma records each migrat
 
 Fresh databases apply every migration in `apps/api/prisma/migrations/`, including these two after `20261211030000_unique_default_policy_and_pending_invitation`. Upgrades of an existing database that already has earlier migrations apply only the pending files. Do not rewrite those SQL files after they have been applied.
 
+## Webhook delivery history
+
+`20261211060000_webhook_delivery_attempts` adds `WebhookDeliveryAttempt` (additive). It does not rewrite webhook secrets or delivery behavior stored before the migration. Rows older than `WEBHOOK_DELIVERY_RETENTION_DAYS` (default 30) are pruned opportunistically.
+
 ## Analytics retention
 
 `ANALYTICS_RETENTION_DAYS` (default 90) controls opportunistic pruning of `GatewayRequestEvent` rows. Exports older than retention will naturally appear empty.

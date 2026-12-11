@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GatewayEventCategory, WebhookStatus } from '@prisma/client';
+import {
+  GatewayEventCategory,
+  WebhookDeliveryStatus,
+  WebhookRetryOutcome,
+  WebhookStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   WEBHOOK_MAX_RESPONSE_BYTES,
@@ -48,6 +53,7 @@ const MAX_PAYLOAD_BYTES = WEBHOOK_MAX_RESPONSE_BYTES;
 @Injectable()
 export class WebhookDeliveryService {
   private readonly logger = new Logger(WebhookDeliveryService.name);
+  private lastHistoryPruneAt = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -76,6 +82,8 @@ export class WebhookDeliveryService {
     url: string;
     signingSecret: string;
     projectId: string;
+    webhookId?: string;
+    eventId?: string;
   }): Promise<{ ok: boolean; statusCode: number | null; errorCode?: string }> {
     const payload = {
       id: `test_${Date.now()}`,
@@ -87,7 +95,46 @@ export class WebhookDeliveryService {
       path: null,
       summary: 'RateGuard Lite webhook test notification',
     };
-    return this.postSigned(input.url, input.signingSecret, payload);
+    const eventId = input.eventId ?? payload.id;
+    if (input.webhookId) {
+      await this.markAttempt({
+        webhookId: input.webhookId,
+        projectId: input.projectId,
+        eventId,
+        category: 'WEBHOOK_TEST',
+        attemptNumber: 1,
+        status: WebhookDeliveryStatus.PENDING,
+        retryOutcome: WebhookRetryOutcome.NONE,
+      });
+    }
+    const started = Date.now();
+    const result = await this.postSigned(
+      input.url,
+      input.signingSecret,
+      payload,
+    );
+    if (input.webhookId) {
+      const retryable = isRetryableDeliveryFailure(result);
+      await this.markAttempt({
+        webhookId: input.webhookId,
+        projectId: input.projectId,
+        eventId,
+        category: 'WEBHOOK_TEST',
+        attemptNumber: 1,
+        status: result.ok
+          ? WebhookDeliveryStatus.DELIVERED
+          : WebhookDeliveryStatus.FAILED,
+        httpStatus: result.statusCode,
+        failureReason: result.ok ? null : safeFailureReason(result.errorCode),
+        durationMs: Date.now() - started,
+        retryOutcome: result.ok
+          ? WebhookRetryOutcome.NONE
+          : retryable
+            ? WebhookRetryOutcome.EXHAUSTED
+            : WebhookRetryOutcome.NOT_RETRYABLE,
+      });
+    }
+    return result;
   }
 
   private async deliver(input: WebhookNotifyInput) {
@@ -134,17 +181,134 @@ export class WebhookDeliveryService {
       statusCode: null,
     };
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+      await this.markAttempt({
+        webhookId: webhook.id,
+        projectId: input.projectId,
+        eventId: input.eventId,
+        category: input.category,
+        attemptNumber: attempt,
+        status: WebhookDeliveryStatus.PENDING,
+        retryOutcome: WebhookRetryOutcome.NONE,
+      });
+      const started = Date.now();
       last = await this.postSigned(webhook.url, secret, payload);
-      if (last.ok) {
+      const retryable = !last.ok && isRetryableDeliveryFailure(last);
+      const willRetry = retryable && attempt < MAX_ATTEMPTS;
+      await this.markAttempt({
+        webhookId: webhook.id,
+        projectId: input.projectId,
+        eventId: input.eventId,
+        category: input.category,
+        attemptNumber: attempt,
+        status: last.ok
+          ? WebhookDeliveryStatus.DELIVERED
+          : WebhookDeliveryStatus.FAILED,
+        httpStatus: last.statusCode,
+        failureReason: last.ok ? null : safeFailureReason(last.errorCode),
+        durationMs: Date.now() - started,
+        retryOutcome: last.ok
+          ? WebhookRetryOutcome.NONE
+          : willRetry
+            ? WebhookRetryOutcome.SCHEDULED
+            : retryable
+              ? WebhookRetryOutcome.EXHAUSTED
+              : WebhookRetryOutcome.NOT_RETRYABLE,
+      });
+      if (last.ok || !willRetry) {
+        if (!last.ok) {
+          this.logger.warn(
+            `Webhook delivery stopped project=${input.projectId} category=${input.category} status=${last.statusCode ?? 'n/a'} code=${safeFailureReason(last.errorCode) ?? 'failed'}`,
+          );
+        }
         return;
       }
-      if (attempt < MAX_ATTEMPTS) {
-        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
+  }
+
+  private async markAttempt(input: {
+    webhookId: string;
+    projectId: string;
+    eventId: string;
+    category: string;
+    attemptNumber: number;
+    status: WebhookDeliveryStatus;
+    httpStatus?: number | null;
+    failureReason?: string | null;
+    durationMs?: number | null;
+    retryOutcome: WebhookRetryOutcome;
+  }): Promise<void> {
+    if (!input.webhookId) return;
+    const attempts = this.prisma.webhookDeliveryAttempt;
+    if (!attempts) return;
+    const eventId = input.eventId.replace(/[^\w.-]/g, '').slice(0, 128);
+    const category = input.category.replace(/[^\w]/g, '').slice(0, 64);
+    if (!eventId || !category) return;
+    try {
+      await attempts.upsert({
+        where: {
+          webhookId_eventId_attemptNumber: {
+            webhookId: input.webhookId,
+            eventId,
+            attemptNumber: input.attemptNumber,
+          },
+        },
+        create: {
+          webhookId: input.webhookId,
+          projectId: input.projectId,
+          eventId,
+          category,
+          attemptNumber: input.attemptNumber,
+          status: input.status,
+          httpStatus: input.httpStatus ?? null,
+          failureReason: input.failureReason ?? null,
+          durationMs:
+            input.durationMs == null
+              ? null
+              : Math.max(0, Math.min(Math.round(input.durationMs), 600_000)),
+          retryOutcome: input.retryOutcome,
+        },
+        update: {
+          status: input.status,
+          httpStatus: input.httpStatus ?? null,
+          failureReason: input.failureReason ?? null,
+          durationMs:
+            input.durationMs == null
+              ? null
+              : Math.max(0, Math.min(Math.round(input.durationMs), 600_000)),
+          retryOutcome: input.retryOutcome,
+        },
+      });
+      await this.maybePruneHistory();
+    } catch (error: unknown) {
+      if (isMissingWebhookSchemaError(error)) return;
+      this.logger.warn(
+        `Webhook delivery history write failed for project=${input.projectId} (details redacted)`,
+      );
+    }
+  }
+
+  private async maybePruneHistory(): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastHistoryPruneAt < 60 * 60 * 1000) return;
+    this.lastHistoryPruneAt = now;
+    const configured = Number(
+      this.config.get<number>('webhooks.deliveryRetentionDays'),
+    );
+    const days =
+      Number.isFinite(configured) && configured >= 1
+        ? Math.min(Math.floor(configured), 3650)
+        : 30;
+    const cutoff = new Date(now - days * 24 * 60 * 60 * 1000);
+    try {
+      await this.prisma.webhookDeliveryAttempt.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+    } catch (error: unknown) {
+      if (!isMissingWebhookSchemaError(error)) {
+        this.logger.warn('Webhook delivery retention prune failed');
       }
     }
-    this.logger.warn(
-      `Webhook delivery exhausted retries project=${input.projectId} category=${input.category} status=${last.statusCode ?? 'n/a'} code=${last.errorCode ?? 'failed'}`,
-    );
   }
 
   private async postSigned(
@@ -219,4 +383,27 @@ export class WebhookDeliveryService {
       clearTimeout(timer);
     }
   }
+}
+
+export function isRetryableDeliveryFailure(result: {
+  ok: boolean;
+  statusCode: number | null;
+  errorCode?: string;
+}): boolean {
+  if (result.ok) return false;
+  if (result.errorCode === 'timeout' || result.errorCode === 'network_error') {
+    return true;
+  }
+  if (result.errorCode === 'receiver_error') {
+    const status = result.statusCode ?? 0;
+    return status === 408 || status === 429 || status >= 500;
+  }
+  return false;
+}
+
+/** Allow only short machine codes. Never persist exception text or URLs. */
+export function safeFailureReason(code: string | undefined): string | null {
+  if (!code) return null;
+  const cleaned = code.replace(/[^a-z0-9_]/gi, '').slice(0, 64);
+  return cleaned || null;
 }

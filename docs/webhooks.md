@@ -8,7 +8,7 @@ Lightweight HTTPS notifications for important gateway events.
 - OWNER / ADMIN manage; MEMBER cannot
 - Events: `RATE_LIMITED`, `UPSTREAM_ERROR`, `GATEWAY_ERROR`
 - Best-effort delivery (never delays the gateway response)
-- At most two HTTP attempts with a short delay
+- At most two HTTP attempts with a short delay. Transport failures, timeouts, 408, 429, and 5xx are retried. Other 4xx responses and safety rejections are not.
 - HMAC-SHA256 signatures with timestamps
 
 ## Prerequisites
@@ -31,7 +31,25 @@ Base: `/v1/organizations/:orgId/projects/:projectId/webhooks`
 | `PATCH /` | Update URL / events / enabled |
 | `POST /rotate-secret` | Rotate secret (returns new secret once) |
 | `POST /test` | Send a test notification |
+| `GET /deliveries` | Recent delivery attempts (no secrets) |
 | `DELETE /` | Remove configuration |
+
+## Delivery history
+
+Each HTTP attempt is one `WebhookDeliveryAttempt` row (`PENDING` while in flight, then `DELIVERED` or `FAILED`). A retry is a second row with `attemptNumber=2`, not a second copy of the same attempt.
+
+| Outcome | When |
+|---------|------|
+| `SCHEDULED` | Retryable failure and another attempt will run |
+| `EXHAUSTED` | Retryable failure on the last attempt |
+| `NOT_RETRYABLE` | HTTPS required, SSRF rejection, invalid URL, oversized payload, or HTTP 4xx other than 408/429 |
+| `NONE` | Delivered |
+
+Retryable failures are transport errors, timeouts, HTTP 408/429, and HTTP 5xx. Permanent failures are not retried. At most two attempts.
+
+History stores a short failure code, HTTP status, duration, and timestamps. It does **not** store the signing secret, request body, or receiver body.
+
+Rows older than `WEBHOOK_DELIVERY_RETENTION_DAYS` (default **30**) are deleted opportunistically. Apply migration `20261211060000_webhook_delivery_attempts` before the history API returns rows. Until that table exists, delivery still runs and the history API returns an empty list.
 
 ## Payload & headers
 

@@ -12,7 +12,7 @@ export function isMissingWebhookSchemaError(error: unknown): boolean {
     return error.code === 'P2021' || error.code === 'P2010';
   }
   const message = error instanceof Error ? error.message : String(error);
-  return /ProjectWebhook|WebhookStatus|does not exist|relation .* does not exist/i.test(
+  return /ProjectWebhook|WebhookDeliveryAttempt|WebhookStatus|WebhookDeliveryStatus|does not exist|relation .* does not exist/i.test(
     message,
   );
 }

@@ -139,4 +139,44 @@ describe('WebhooksService', () => {
     expect(listed).not.toHaveProperty('signingSecretEnc');
     expect(listed?.signingSecretHint).toBe('wxyz');
   });
+
+  it('lists delivery history only for the project webhook in the authorized org', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        id: 'att1',
+        webhookId: 'wh1',
+        projectId: 'proj',
+        eventId: 'evt1',
+        category: 'GATEWAY_ERROR',
+        attemptNumber: 1,
+        status: 'FAILED',
+        httpStatus: 500,
+        failureReason: 'receiver_error',
+        durationMs: 12,
+        retryOutcome: 'EXHAUSTED',
+        createdAt: new Date('2026-12-11T00:00:00.000Z'),
+      },
+    ]);
+    const { service, prisma } = buildService({
+      prisma: {
+        projectWebhook: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'wh1',
+            projectId: 'proj',
+          }),
+        },
+        webhookDeliveryAttempt: { findMany },
+      },
+    });
+    const rows = await service.listDeliveries('org', 'proj');
+    expect(prisma.project.findFirst).toHaveBeenCalled();
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { projectId: 'proj', webhookId: 'wh1' },
+        take: 50,
+      }),
+    );
+    expect(JSON.stringify(rows)).not.toMatch(/signingSecret|whsec_|Bearer /);
+    expect(rows[0]?.failureReason).toBe('receiver_error');
+  });
 });

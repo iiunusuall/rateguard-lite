@@ -490,6 +490,30 @@ export type ProjectWebhookSecretDto = ProjectWebhookDto & {
   signingSecret: string;
 };
 
+export type WebhookDeliveryStatus = 'PENDING' | 'DELIVERED' | 'FAILED';
+
+export type WebhookRetryOutcome =
+  | 'NONE'
+  | 'SCHEDULED'
+  | 'EXHAUSTED'
+  | 'NOT_RETRYABLE';
+
+/** Delivery attempt visible to operators. Never includes signing secrets. */
+export type WebhookDeliveryAttemptDto = {
+  id: string;
+  webhookId: string;
+  projectId: string;
+  eventId: string;
+  category: string;
+  attemptNumber: number;
+  status: WebhookDeliveryStatus;
+  httpStatus: number | null;
+  failureReason: string | null;
+  durationMs: number | null;
+  retryOutcome: WebhookRetryOutcome;
+  createdAt: string;
+};
+
 /** One enforced rate-limit / quota window snapshot from Redis peek. */
 export type RateLimitWindowUsage = {
   id: string;

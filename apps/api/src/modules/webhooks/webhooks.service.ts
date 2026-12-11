@@ -24,6 +24,7 @@ import {
   decryptSecret,
 } from '../../common/crypto/secret-box.util';
 import {
+  isMissingWebhookSchemaError,
   isWebhookSchemaReady,
 } from './webhook-schema';
 import { WebhookDeliveryService } from './webhook-delivery.service';
@@ -48,6 +49,38 @@ export class WebhooksService {
       where: { projectId },
     });
     return row ? this.toDto(row) : null;
+  }
+
+  async listDeliveries(orgId: string, projectId: string) {
+    await this.assertReadyAndProject(orgId, projectId);
+    const webhook = await this.prisma.projectWebhook.findUnique({
+      where: { projectId },
+    });
+    if (!webhook) return [];
+    try {
+      const rows = await this.prisma.webhookDeliveryAttempt.findMany({
+        where: { projectId, webhookId: webhook.id },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        webhookId: row.webhookId,
+        projectId: row.projectId,
+        eventId: row.eventId,
+        category: row.category,
+        attemptNumber: row.attemptNumber,
+        status: row.status,
+        httpStatus: row.httpStatus,
+        failureReason: row.failureReason,
+        durationMs: row.durationMs,
+        retryOutcome: row.retryOutcome,
+        createdAt: row.createdAt.toISOString(),
+      }));
+    } catch (error: unknown) {
+      if (isMissingWebhookSchemaError(error)) return [];
+      throw error;
+    }
   }
 
   async upsert(
@@ -213,6 +246,8 @@ export class WebhooksService {
       url: existing.url,
       signingSecret: secret,
       projectId,
+      webhookId: existing.id,
+      eventId: `test_${Date.now()}`,
     });
     await this.auditService.write({
       action: 'WEBHOOK_TEST_SENT',

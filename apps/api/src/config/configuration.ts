@@ -79,5 +79,12 @@ export default () => {
       // and Upstream Bearer tokens at rest. Never reuse JWT_SECRET.
       key: process.env.ENCRYPTION_KEY,
     },
+    webhooks: {
+      // Opportunistic prune of WebhookDeliveryAttempt rows. Default 30 days.
+      deliveryRetentionDays: parseInt(
+        process.env.WEBHOOK_DELIVERY_RETENTION_DAYS ?? '30',
+        10,
+      ),
+    },
   };
 };

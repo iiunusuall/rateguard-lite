@@ -1,4 +1,8 @@
-import { GatewayEventCategory } from '@prisma/client';
+import {
+  GatewayEventCategory,
+  WebhookDeliveryStatus,
+  WebhookRetryOutcome,
+} from '@prisma/client';
 import { WebhookDeliveryService } from './webhook-delivery.service';
 import { resetWebhookSchemaCacheForTests } from './webhook-schema';
 import {
@@ -181,5 +185,214 @@ describe('WebhookDeliveryService', () => {
     });
 
     expect(pinnedHttpRequestMock).toHaveBeenCalledTimes(2);
+  });
+
+  function historyPrisma(options?: { failWrite?: boolean }) {
+    const rows: Array<Record<string, unknown>> = [];
+    const attempts = {
+      upsert: jest.fn(
+        (args: {
+          where: {
+            webhookId_eventId_attemptNumber: {
+              webhookId: string;
+              eventId: string;
+              attemptNumber: number;
+            };
+          };
+          create: Record<string, unknown>;
+          update: Record<string, unknown>;
+        }) => {
+          if (options?.failWrite) {
+            throw new Error('db down');
+          }
+          const key = args.where.webhookId_eventId_attemptNumber;
+          const index = rows.findIndex(
+            (row) =>
+              row.webhookId === key.webhookId &&
+              row.eventId === key.eventId &&
+              row.attemptNumber === key.attemptNumber,
+          );
+          if (index < 0) {
+            rows.push({ ...args.create, createdAt: new Date() });
+          } else {
+            rows[index] = { ...rows[index], ...args.update };
+          }
+          return rows[index < 0 ? rows.length - 1 : index];
+        },
+      ),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    };
+    return {
+      rows,
+      prisma: {
+        $queryRawUnsafe: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
+        projectWebhook: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'wh1',
+            url: 'https://127.0.0.1/hook',
+            status: 'ACTIVE',
+            eventCategories: [GatewayEventCategory.GATEWAY_ERROR],
+            signingSecretEnc: encryptSecret(secret, key),
+          }),
+        },
+        webhookDeliveryAttempt: attempts,
+      },
+    };
+  }
+
+  function config() {
+    return {
+      get: (path: string) => {
+        if (path === 'gateway.allowLoopback') return true;
+        if (path === 'encryption.key') return key.toString('base64');
+        if (path === 'webhooks.deliveryRetentionDays') return 30;
+        return undefined;
+      },
+    } as never;
+  }
+
+  async function deliver(
+    service: WebhookDeliveryService,
+    eventId: string,
+    category = GatewayEventCategory.GATEWAY_ERROR,
+  ) {
+    await (
+      service as unknown as { deliver: (i: unknown) => Promise<void> }
+    ).deliver({
+      eventId,
+      projectId: 'p1',
+      category,
+      statusCode: 503,
+      method: 'GET',
+      path: '/users/1',
+      latencyMs: 4,
+      upstreamSlug: 'acme',
+      createdAt: new Date(),
+    });
+  }
+
+  it('records a successful delivery without secrets', async () => {
+    pinnedHttpRequestMock.mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      body: Buffer.alloc(0),
+      truncated: false,
+    });
+    const { prisma, rows } = historyPrisma();
+    const service = new WebhookDeliveryService(prisma as never, config());
+    await deliver(service, 'evt-ok');
+    expect(rows).toEqual([
+      expect.objectContaining({
+        status: WebhookDeliveryStatus.DELIVERED,
+        httpStatus: 200,
+        attemptNumber: 1,
+        retryOutcome: WebhookRetryOutcome.NONE,
+        failureReason: null,
+      }),
+    ]);
+    expect(JSON.stringify(rows)).not.toMatch(/whsec_|signingSecret|Bearer /);
+    expect(prisma.webhookDeliveryAttempt.deleteMany).toHaveBeenCalled();
+  });
+
+  it('does not retry permanent HTTP 404 failures', async () => {
+    pinnedHttpRequestMock.mockResolvedValue({
+      statusCode: 404,
+      headers: {},
+      body: Buffer.alloc(0),
+      truncated: false,
+    });
+    const store = historyPrisma();
+    const service = new WebhookDeliveryService(store.prisma as never, config());
+    await deliver(service, 'evt-404');
+    expect(pinnedHttpRequestMock).toHaveBeenCalledTimes(1);
+    expect(store.rows.at(-1)).toEqual(
+      expect.objectContaining({
+        status: WebhookDeliveryStatus.FAILED,
+        httpStatus: 404,
+        retryOutcome: WebhookRetryOutcome.NOT_RETRYABLE,
+        failureReason: 'receiver_error',
+      }),
+    );
+  });
+
+  it('records retry success after a connection failure', async () => {
+    pinnedHttpRequestMock
+      .mockRejectedValueOnce(new Error('connect ECONNREFUSED'))
+      .mockResolvedValueOnce({
+        statusCode: 204,
+        headers: {},
+        body: Buffer.alloc(0),
+        truncated: false,
+      });
+    const store = historyPrisma();
+    const service = new WebhookDeliveryService(store.prisma as never, config());
+    await deliver(service, 'evt-retry');
+    expect(pinnedHttpRequestMock).toHaveBeenCalledTimes(2);
+    expect(store.rows.map((row) => row.retryOutcome)).toEqual([
+      WebhookRetryOutcome.SCHEDULED,
+      WebhookRetryOutcome.NONE,
+    ]);
+    expect(store.rows[1]).toEqual(
+      expect.objectContaining({
+        status: WebhookDeliveryStatus.DELIVERED,
+        attemptNumber: 2,
+      }),
+    );
+    expect(JSON.stringify(store.rows)).not.toContain('ECONNREFUSED');
+  });
+
+  it('marks retry exhaustion after two server errors', async () => {
+    pinnedHttpRequestMock.mockResolvedValue({
+      statusCode: 503,
+      headers: {},
+      body: Buffer.alloc(0),
+      truncated: false,
+    });
+    const store = historyPrisma();
+    const service = new WebhookDeliveryService(store.prisma as never, config());
+    await deliver(service, 'evt-exhaust');
+    expect(store.rows).toHaveLength(2);
+    expect(store.rows[1]).toEqual(
+      expect.objectContaining({
+        status: WebhookDeliveryStatus.FAILED,
+        retryOutcome: WebhookRetryOutcome.EXHAUSTED,
+        attemptNumber: 2,
+      }),
+    );
+  });
+
+  it('still delivers when history persistence fails', async () => {
+    pinnedHttpRequestMock.mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      body: Buffer.alloc(0),
+      truncated: false,
+    });
+    const store = historyPrisma({ failWrite: true });
+    const service = new WebhookDeliveryService(store.prisma as never, config());
+    await expect(deliver(service, 'evt-db')).resolves.toBeUndefined();
+    expect(pinnedHttpRequestMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps concurrent deliveries as separate history rows', async () => {
+    pinnedHttpRequestMock.mockImplementation(() => ({
+      statusCode: 200,
+      headers: {},
+      body: Buffer.alloc(0),
+      truncated: false,
+    }));
+    const store = historyPrisma();
+    const service = new WebhookDeliveryService(store.prisma as never, config());
+    await Promise.all([
+      deliver(service, 'evt-a'),
+      deliver(service, 'evt-b'),
+    ]);
+    const delivered = store.rows.filter(
+      (row) => row.status === WebhookDeliveryStatus.DELIVERED,
+    );
+    expect(delivered.map((row) => row.eventId).sort()).toEqual([
+      'evt-a',
+      'evt-b',
+    ]);
   });
 });

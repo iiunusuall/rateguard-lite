@@ -9,6 +9,7 @@ import { getProject } from '@/features/projects/api';
 import {
   deleteProjectWebhook,
   getProjectWebhook,
+  listWebhookDeliveries,
   rotateWebhookSecret,
   testProjectWebhook,
   upsertProjectWebhook,
@@ -23,6 +24,14 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { ApiError } from '@/lib/api';
 import { useI18n } from '@/i18n/provider';
 
@@ -54,6 +63,12 @@ export default function ProjectWebhooksPage() {
   const webhookQuery = useQuery({
     queryKey: ['webhook', orgId, projectId],
     queryFn: () => getProjectWebhook(orgId, projectId),
+  });
+
+  const deliveriesQuery = useQuery({
+    queryKey: ['webhook-deliveries', orgId, projectId],
+    queryFn: () => listWebhookDeliveries(orgId, projectId),
+    enabled: Boolean(webhookQuery.data),
   });
 
   useEffect(() => {
@@ -106,6 +121,9 @@ export default function ProjectWebhooksPage() {
           status: String(data.statusCode ?? ''),
         }),
       );
+      void queryClient.invalidateQueries({
+        queryKey: ['webhook-deliveries', orgId, projectId],
+      });
     },
     onError: (err) =>
       setError(err instanceof ApiError ? err.message : t('webhooks.testFailed')),
@@ -227,6 +245,7 @@ export default function ProjectWebhooksPage() {
       ) : null}
 
       {!schemaMissing ? (
+        <>
         <Card>
           <CardHeader>
             <CardTitle>{t('webhooks.title')}</CardTitle>
@@ -365,6 +384,72 @@ export default function ProjectWebhooksPage() {
             </form>
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('webhooks.historyTitle')}</CardTitle>
+            <CardDescription>{t('webhooks.historyBody')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {deliveriesQuery.isLoading ? (
+              <p className="text-sm text-muted">{t('webhooks.historyLoading')}</p>
+            ) : null}
+            {deliveriesQuery.isSuccess && deliveriesQuery.data.length === 0 ? (
+              <p className="text-sm text-muted">{t('webhooks.historyEmpty')}</p>
+            ) : null}
+            {deliveriesQuery.data && deliveriesQuery.data.length > 0 ? (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('webhooks.colWhen')}</TableHead>
+                      <TableHead>{t('webhooks.colStatus')}</TableHead>
+                      <TableHead>{t('webhooks.colHttp')}</TableHead>
+                      <TableHead>{t('webhooks.colAttempt')}</TableHead>
+                      <TableHead>{t('webhooks.colRetry')}</TableHead>
+                      <TableHead>{t('webhooks.colReason')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {deliveriesQuery.data.map((attempt) => (
+                      <TableRow key={attempt.id}>
+                        <TableCell className="whitespace-nowrap text-xs">
+                          {new Date(attempt.createdAt).toLocaleString()}
+                        </TableCell>
+                        <TableCell>
+                          {attempt.status === 'DELIVERED'
+                            ? t('webhooks.statusDelivered')
+                            : attempt.status === 'FAILED'
+                              ? t('webhooks.statusFailed')
+                              : t('webhooks.statusPending')}
+                        </TableCell>
+                        <TableCell className="ltr-isolate">
+                          {attempt.httpStatus ?? '—'}
+                        </TableCell>
+                        <TableCell className="ltr-isolate">
+                          {attempt.attemptNumber}
+                        </TableCell>
+                        <TableCell>
+                          {attempt.retryOutcome === 'SCHEDULED'
+                            ? t('webhooks.retryScheduled')
+                            : attempt.retryOutcome === 'EXHAUSTED'
+                              ? t('webhooks.retryExhausted')
+                              : attempt.retryOutcome === 'NOT_RETRYABLE'
+                                ? t('webhooks.retryNotRetryable')
+                                : t('webhooks.retryNone')}
+                        </TableCell>
+                        <TableCell className="ltr-isolate text-xs">
+                          {attempt.failureReason ?? '—'}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+        </>
       ) : null}
     </div>
   );

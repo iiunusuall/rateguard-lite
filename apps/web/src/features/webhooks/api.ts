@@ -1,6 +1,7 @@
 import type {
   ProjectWebhookDto,
   ProjectWebhookSecretDto,
+  WebhookDeliveryAttemptDto,
   WebhookEventCategory,
 } from '@rateguard/shared';
 import { apiFetch } from '@/lib/api';
@@ -50,6 +51,12 @@ export function testProjectWebhook(orgId: string, projectId: string) {
   return apiFetch<{ success: boolean; statusCode: number | null }>(
     `/v1/organizations/${orgId}/projects/${projectId}/webhooks/test`,
     { method: 'POST' },
+  );
+}
+
+export function listWebhookDeliveries(orgId: string, projectId: string) {
+  return apiFetch<WebhookDeliveryAttemptDto[]>(
+    `/v1/organizations/${orgId}/projects/${projectId}/webhooks/deliveries`,
   );
 }
 

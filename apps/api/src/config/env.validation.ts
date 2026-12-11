@@ -29,6 +29,7 @@ const envSchema = z.object({
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
   ENCRYPTION_KEY: z.string().optional(),
+  WEBHOOK_DELIVERY_RETENTION_DAYS: z.string().optional(),
   TRUST_PROXY: z.enum(['true', 'false']).optional(),
   /**
    * Required when TRUST_PROXY=true. Comma-separated proxy IPs/CIDRs

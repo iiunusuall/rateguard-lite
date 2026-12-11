@@ -39,6 +39,7 @@ If you previously set only `TRUST_PROXY=true`, startup will now fail until you a
 | Variable | Notes |
 |----------|--------|
 | `ENCRYPTION_KEY` | Optional until you store a webhook signing secret **or** an Upstream Bearer token. 32-byte key as base64 or 64-char hex. Startup **rejects a non-empty key that is not exactly 32 bytes**. Encrypts both webhook signing secrets and Upstream Bearer tokens at rest (AES-256-GCM). Never reuse `JWT_SECRET`. Escrow this key with backups — loss makes those secrets unrecoverable. Creating a webhook or saving Bearer auth fails closed (503) when the key is unset. |
+| `WEBHOOK_DELIVERY_RETENTION_DAYS` | How long webhook delivery-attempt rows are kept before opportunistic prune (default 30, minimum 1). |
 
 ## Invitations, password reset & email
 

@@ -27,6 +27,15 @@ import { UpdateWebhookDto, UpsertWebhookDto } from './dto/upsert-webhook.dto';
 export class WebhooksController {
   constructor(private readonly webhooksService: WebhooksService) {}
 
+  @Get('deliveries')
+  @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN)
+  listDeliveries(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.webhooksService.listDeliveries(orgId, projectId);
+  }
+
   @Get()
   @RequireRoles(OrgRole.OWNER, OrgRole.ADMIN)
   get(
