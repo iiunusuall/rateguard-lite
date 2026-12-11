@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   GatewayEventCategory,
   MembershipRole,
@@ -13,7 +13,6 @@ import {
   Building2,
   CheckCircle2,
   Clock3,
-  Database,
   Gauge,
   KeyRound,
   RefreshCw,
@@ -32,7 +31,8 @@ import {
   fetchAnalyticsTimeseries,
   type AnalyticsRangePreset,
 } from '@/features/analytics/api';
-import { fetchHealth } from '@/features/health/api';
+import { PlatformHealthStrip } from '@/features/health/platform-health-strip';
+import { PLATFORM_HEALTH_QUERY_KEY } from '@/features/health/use-platform-health';
 import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { SimpleBarChart } from '@/components/ui/simple-chart';
@@ -115,6 +115,7 @@ function DashboardSkeleton() {
 
 export default function DashboardPage() {
   const { t, formatNumber, formatDate, locale } = useI18n();
+  const queryClient = useQueryClient();
   const [orgId, setOrgId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [range, setRange] = useState<AnalyticsRangePreset>('24h');
@@ -200,15 +201,11 @@ export default function DashboardPage() {
     enabled: contextReady && resourcesAllowed,
   });
 
-  const healthQuery = useQuery({
-    queryKey: ['health'],
-    queryFn: fetchHealth,
-  });
 
   const refreshAll = useCallback(() => {
     void orgsQuery.refetch();
     void projectsQuery.refetch();
-    void healthQuery.refetch();
+    void queryClient.invalidateQueries({ queryKey: PLATFORM_HEALTH_QUERY_KEY });
     if (contextReady && analyticsAllowed) {
       void overviewQuery.refetch();
       void timeseriesQuery.refetch();
@@ -222,7 +219,7 @@ export default function DashboardPage() {
     activityQuery,
     analyticsAllowed,
     contextReady,
-    healthQuery,
+    queryClient,
     keysQuery,
     orgsQuery,
     overviewQuery,
@@ -362,68 +359,6 @@ export default function DashboardPage() {
     </div>
   );
 
-  const healthStrip = (
-    <div className="rg-health-strip" aria-label={t('dashboard.healthTitle')}>
-      <span className="text-xs font-medium text-muted">
-        {t('dashboard.healthTitle')}
-      </span>
-      {healthQuery.isLoading ? (
-        <Skeleton className="h-5 w-40" />
-      ) : null}
-      {healthQuery.isError ? (
-        <>
-          <span className="text-xs text-danger">
-            {t('dashboard.loadHealthFailed')}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            onClick={() => void healthQuery.refetch()}
-          >
-            {t('dashboard.retry')}
-          </Button>
-        </>
-      ) : null}
-      {healthQuery.data ? (
-        <>
-          <Badge
-            variant={healthQuery.data.status === 'ok' ? 'success' : 'warning'}
-          >
-            {healthQuery.data.status === 'ok'
-              ? t('dashboard.healthOk')
-              : t('dashboard.healthDegraded')}
-          </Badge>
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-            <Database className="h-3.5 w-3.5" aria-hidden />
-            {t('dashboard.healthPostgres')}
-            <Badge
-              variant={
-                healthQuery.data.checks.postgres === 'up' ? 'success' : 'danger'
-              }
-            >
-              {healthQuery.data.checks.postgres === 'up'
-                ? t('dashboard.healthUp')
-                : t('dashboard.healthDown')}
-            </Badge>
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-            <Server className="h-3.5 w-3.5" aria-hidden />
-            {t('dashboard.healthRedis')}
-            <Badge
-              variant={
-                healthQuery.data.checks.redis === 'up' ? 'success' : 'danger'
-              }
-            >
-              {healthQuery.data.checks.redis === 'up'
-                ? t('dashboard.healthUp')
-                : t('dashboard.healthDown')}
-            </Badge>
-          </span>
-        </>
-      ) : null}
-    </div>
-  );
 
   if (orgsQuery.isLoading || !hydrated) {
     return (
@@ -506,7 +441,7 @@ export default function DashboardPage() {
       />
 
       {contextToolbar}
-      {healthStrip}
+      <PlatformHealthStrip />
 
       {!projectsQuery.isLoading &&
       (projectsQuery.data?.length ?? 0) === 0 &&

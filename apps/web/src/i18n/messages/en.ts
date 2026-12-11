@@ -80,7 +80,25 @@ export const en = {
     quota: 'Rate Limits & Quotas',
     quotaDescription:
       'Live Redis quota snapshots for the selected project, plus historical rate-limit rejection trends from gateway events.',
+    health: 'Service Health',
+    healthDescription:
+      'Live platform status for PostgreSQL and Redis from the public service health endpoint.',
     openTraffic: 'Open Traffic Overview',
+  },
+  healthCenter: {
+    overallTitle: 'Overall status',
+    operational: 'Operational',
+    degraded: 'Degraded',
+    unavailable: 'Unavailable',
+    unavailableTitle: 'Health check unavailable',
+    unavailableBody:
+      'The service health endpoint could not be reached. The platform is not shown as healthy while status is unknown.',
+    overallOkBody: 'PostgreSQL and Redis both responded successfully.',
+    overallDegradedBody:
+      'At least one platform dependency failed its health check.',
+    postgresBody: 'Database connectivity verified with a lightweight SELECT 1 probe.',
+    redisBody: 'Cache connectivity verified with a lightweight PING probe.',
+    lastChecked: 'Last checked',
   },
   home: {
     createAccount: 'Create account',

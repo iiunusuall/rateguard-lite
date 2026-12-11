@@ -10,6 +10,7 @@ import {
   Building2,
   ChevronDown,
   Gauge,
+  HeartPulse,
   History,
   KeyRound,
   LayoutDashboard,
@@ -291,6 +292,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
+            <Link
+              href="/monitoring/health"
+              onClick={() => setMobileOpen(false)}
+              className={cn(
+                'relative inline-flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]',
+                pathname === '/monitoring/health' ||
+                  pathname.startsWith('/monitoring/health/')
+                  ? 'bg-sidebar-active text-sidebar-active-foreground'
+                  : 'text-sidebar-foreground hover:bg-surface-muted hover:text-foreground',
+              )}
+            >
+              <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{t('analyticsNav.health')}</span>
+            </Link>
           </div>
         ) : null}
       </div>

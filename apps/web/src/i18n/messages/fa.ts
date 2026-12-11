@@ -83,7 +83,26 @@ export const fa = {
     quota: 'محدودیت نرخ و سهمیه',
     quotaDescription:
       'تصاویر لحظه‌ای سهمیه Redis برای پروژه انتخاب‌شده، به‌همراه روند تاریخی رد محدودیت نرخ از رویدادهای دروازه.',
+    health: 'سلامت سرویس',
+    healthDescription:
+      'وضعیت زنده پلتفرم برای PostgreSQL و Redis از نقطه پایانی عمومی سلامت سرویس.',
     openTraffic: 'باز کردن نمای کلی ترافیک',
+  },
+  healthCenter: {
+    overallTitle: 'وضعیت کلی',
+    operational: 'عملیاتی',
+    degraded: 'کاهش‌یافته',
+    unavailable: 'در دسترس نیست',
+    unavailableTitle: 'بررسی سلامت در دسترس نیست',
+    unavailableBody:
+      'نقطه پایانی سلامت سرویس در دسترس نبود. تا مشخص شدن وضعیت، پلتفرم سالم نمایش داده نمی‌شود.',
+    overallOkBody: 'PostgreSQL و Redis هر دو با موفقیت پاسخ دادند.',
+    overallDegradedBody:
+      'حداقل یکی از وابستگی‌های پلتفرم در بررسی سلامت ناموفق بود.',
+    postgresBody:
+      'اتصال پایگاه‌داده با پروب سبک SELECT 1 تأیید شده است.',
+    redisBody: 'اتصال کش با پروب سبک PING تأیید شده است.',
+    lastChecked: 'آخرین بررسی',
   },
   home: {
     createAccount: 'ایجاد حساب',
