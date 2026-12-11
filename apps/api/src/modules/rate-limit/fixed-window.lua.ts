@@ -1,5 +1,7 @@
 /**
- * Atomic Fixed Window rate limit for minute + UTC calendar day.
+ * Atomic fixed-window limiter for the legacy short + long counters.
+ * Buckets are epoch-floor (floor(unixSeconds / windowSeconds)), not local calendar days.
+ * A window of exactly 86400 seconds aligns with UTC midnights only because the Unix epoch is 1970-01-01T00:00:00Z.
  * KEYS[1] = minute key, KEYS[2] = day key
  * ARGV[1] = minuteLimit, ARGV[2] = dayLimit
  * ARGV[3] = minuteTtlSeconds, ARGV[4] = dayTtlSeconds

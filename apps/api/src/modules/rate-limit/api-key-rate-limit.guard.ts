@@ -67,6 +67,22 @@ export class ApiKeyRateLimitGuard implements CanActivate {
       });
     } catch (error: unknown) {
       if (error instanceof ServiceUnavailableException) {
+        // Infrastructure failure (503), not a policy denial (429).
+        // Recording is best-effort and must not change the fail-closed decision.
+        // Analytics writes go to PostgreSQL, not Redis.
+        try {
+          this.analyticsCollector.record({
+            projectId: apiKey.projectId,
+            apiKeyId: apiKey.id,
+            method: request.method,
+            path: endpointPath,
+            statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+            category: GatewayEventCategory.GATEWAY_ERROR,
+            rateLimited: false,
+          });
+        } catch {
+          // Swallow recorder bugs; the 503 still stands.
+        }
         throw error;
       }
       throw error;

@@ -2,16 +2,37 @@
 
 ## Algorithm
 
-RateGuard Lite uses **atomic fixed-window** limiters in Redis (Lua).
+RateGuard Lite uses **atomic fixed-window** limiters in Redis (Lua). There is no sliding window and no token bucket.
+
+### Window clock
+
+Every window — including ones operators label “second”, “minute”, “hour”, or “day” — is an **epoch-floor bucket**:
+
+```text
+bucket = floor(unixSeconds / windowSeconds)
+resets when unixSeconds reaches (bucket + 1) * windowSeconds
+```
+
+`windowSeconds` is the only clock. Names in the API and headers are legacy labels for the short and long windows, not separate algorithms:
+
+| Configured length | What it actually does |
+|-------------------|------------------------|
+| `1` | Fixed 1-second buckets aligned to the Unix epoch |
+| `60` | Fixed 60-second buckets (aligned to UTC minutes because 60 divides the epoch) |
+| `3600` | Fixed 3600-second buckets (aligned to UTC hours for the same reason) |
+| `86400` | Fixed 86400-second buckets. This **does** reset at **UTC midnight**, because the Unix epoch is `1970-01-01T00:00:00Z` and 86400 divides a UTC day. It is **not** a local-timezone calendar day. |
+| Any other length | Epoch-aligned fixed window of that many seconds. It does **not** follow a calendar. |
+
+`Retry-After` and `RateLimit-Reset` are **seconds until the denied window’s bucket ends** (`bucketEnd - now`). They are not the Redis key TTL. The key TTL is longer than the window so a late read can still see the counter; that TTL is never sent to clients.
 
 ### Core dual window (always)
 
-- **Short window** — typically per-second/minute spike control (`shortLimit` / `shortWindowSeconds`)
-- **Long window** — typically hourly/daily sustained cap (`longLimit` / `longWindowSeconds`)
+- **Short window** — `shortLimit` / `shortWindowSeconds` (headers still say “Minute”)
+- **Long window** — `longLimit` / `longWindowSeconds` (headers still say “Day”)
 
 Both windows are enforced together (**AND**). A request is denied if **any** window is exceeded. Denied requests **do not** increment counters.
 
-Buckets are **UTC epoch-floor** (`floor(now / windowSeconds)`), not calendar labels. Keys expire shortly after the window ends to prevent unbounded Redis growth.
+The legacy dual-window path (exactly short + long, no burst/quota/extra/rules) stores counters under `rl:s:` and `rl:l:` using the same epoch-floor bucket. `formatUtc()` remains only as a deprecated test helper and is **not** used for Redis keys.
 
 ### Extra windows (Phase 7)
 
@@ -21,7 +42,7 @@ Policies may define up to **8** additional windows via `extraWindows`:
 [{ "name": "per_hour", "limit": 5000, "windowSeconds": 3600 }]
 ```
 
-All extra windows are AND-enforced with short/long.
+All extra windows are AND-enforced with short/long. Each extra window uses its own `windowSeconds` epoch-floor bucket. Adding any extra window, burst, quota, or rule moves **every** counter (including short and long) onto the `rl:w:` multi-window path for that key.
 
 ### Burst protection (Phase 7)
 
@@ -29,7 +50,7 @@ Optional **burst fixed-window** on the policy:
 
 - `burstLimit` + `burstWindowSeconds` (often `1` second)
 
-This is a short fixed window (not a classic token bucket). Trade-off: simpler and atomic with the same Lua path; less smooth than token-bucket refill mid-window.
+This is another epoch-floor fixed window (not a classic token bucket). It is AND-enforced with the other windows. Trade-off: simpler and atomic with the same Lua path; less smooth than token-bucket refill mid-window.
 
 ### Quotas (Phase 7)
 
@@ -37,7 +58,7 @@ Optional **quota** fields are conceptually separate from short/long rate windows
 
 - `quotaLimit` + `quotaPeriodSeconds` (e.g. `2592000` ≈ 30 days)
 
-Implemented as another fixed window with the same atomic semantics and UTC epoch-floor resets. Prefer dedicated quota fields over overloading `longLimit` when you need both a daily rate and a monthly budget.
+Implemented as another epoch-floor fixed window with the same atomic AND semantics. A `quotaPeriodSeconds` of `86400` resets at UTC midnight; `2592000` is thirty 86400-second buckets from the epoch, not a calendar month. Prefer dedicated quota fields over overloading `longLimit` when you need both a short rate and a longer budget.
 
 ### Granular rules (Phase 7)
 
@@ -122,8 +143,16 @@ On gateway / protected routes:
 
 - Dual-window path uses the original `FIXED_WINDOW_LUA` script (historical key prefixes `rl:s:` / `rl:l:`).
 - Multi-window path uses `MULTI_WINDOW_LUA` (`rl:w:` keys) when burst/extra/quota/rules expand the set.
-- **Production:** Redis outages on API-key limiting → **503 fail-closed**.
-- **Development/test:** fail-open with a warning (same spirit as auth rate limiting).
+- **Production:** Redis outages on API-key limiting → **503 fail-closed**. The gateway records that as analytics category `GATEWAY_ERROR` with `statusCode=503` and `rateLimited=false`. A policy denial stays `RATE_LIMITED` / `429` / `rateLimited=true`. A Redis outage is never stored as an ordinary policy denial. The analytics write goes to PostgreSQL and is best-effort: if recording fails, the request is still rejected.
+- **Development/test:** fail-open only when `RATE_LIMIT_FAIL_OPEN=true` (rejected when `NODE_ENV=production`).
+
+## Not in this release
+
+These stay on the backlog until a design is specified against the current Lua counters:
+
+- In-flight concurrency limits
+- Sliding windows or token buckets
+- Quotas with dimensions beyond API key, user, client IP, and endpoint prefix
 
 ## Security
 
