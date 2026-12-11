@@ -31,6 +31,11 @@ export type PinnedHttpRequestInit = {
    * without throwing (status code still usable).
    */
   throwOnOversized?: boolean;
+  /**
+   * Optional extra CA material for TLS verification (tests / private PKI).
+   * Never disables verification — rejectUnauthorized stays true.
+   */
+  ca?: string | Buffer | Array<string | Buffer>;
 };
 
 export type PinnedHttpResponse = {
@@ -164,17 +169,23 @@ export function pinnedHttpRequest(
       else resolve(value as PinnedHttpResponse);
     };
 
+    const hostname = targetUrl.hostname;
+    // Node 20+ forbids TLS servername set to an IP literal (ERR_INVALID_ARG_VALUE).
+    const servername = isIP(hostname) ? undefined : hostname;
     const req = lib.request(
       {
         protocol: targetUrl.protocol,
-        hostname: targetUrl.hostname,
-        servername: targetUrl.hostname,
+        hostname,
+        ...(servername ? { servername } : {}),
         port,
         path: `${targetUrl.pathname}${targetUrl.search}`,
         method: init.method,
         headers,
         lookup,
         // Keep default TLS verification (rejectUnauthorized: true).
+        ...(targetUrl.protocol === 'https:' && init.ca
+          ? { ca: init.ca, rejectUnauthorized: true }
+          : {}),
       },
       (res) => {
         void readBodyLimited(res, init.maxResponseBytes, { throwOnOversized })

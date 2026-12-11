@@ -343,6 +343,7 @@ export class WebhookDeliveryService {
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
     try {
+      const extraCa = this.config.get<string>('gateway.testExtraCaPem');
       const response = await pinnedHttpRequest(resolved.url, {
         method: 'POST',
         headers: {
@@ -357,6 +358,8 @@ export class WebhookDeliveryService {
         maxResponseBytes: WEBHOOK_MAX_RESPONSE_BYTES,
         // Never buffer unbounded receiver bodies; oversized drains are truncated.
         throwOnOversized: false,
+        // Test / private-PKI only. Production leaves this unset; verification stays on.
+        ...(extraCa ? { ca: extraCa } : {}),
       });
 
       if (response.truncated) {
@@ -375,7 +378,13 @@ export class WebhookDeliveryService {
       };
     } catch (error: unknown) {
       const name = error instanceof Error ? error.name : '';
-      if (name === 'AbortError' || name === 'TimeoutError') {
+      // AbortController timeout may surface as AbortError or as a socket error
+      // from req.destroy() racing the abort listener — treat aborted signal as timeout.
+      if (
+        name === 'AbortError' ||
+        name === 'TimeoutError' ||
+        controller.signal.aborted
+      ) {
         return { ok: false, statusCode: null, errorCode: 'timeout' };
       }
       return { ok: false, statusCode: null, errorCode: 'network_error' };
