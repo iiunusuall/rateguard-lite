@@ -13,11 +13,14 @@
 - **Analytics and CSV/JSON export** require **OWNER or ADMIN**. MEMBER and legacy BILLING are denied.
 - Analytics and export remain project-scoped and reject cross-tenant access.
 
-### Authentication rate limiting
+### Authentication and gateway rate limiting (Redis failure)
 
-- Login, register, forgot-password, and reset-password are rate-limited per IP via Redis.
-- **Production:** if Redis is unavailable, these endpoints return **503** (fail closed). No Redis details are returned to clients.
-- **Development / test:** if Redis is unavailable, requests are allowed with a server warning so local workflows remain usable. Do not rely on this in production.
+- Login, register, forgot-password, and reset-password are rate-limited per IP via Redis (`AuthRateLimitGuard`).
+- API-key gateway consumption uses the same fail-open flag (`RateLimitService`).
+- **Default (all environments):** if Redis is unavailable, rate-limited paths return **503** (fail closed). Clients do not receive Redis internals.
+- **Opt-in fail-open:** set `RATE_LIMIT_FAIL_OPEN=true` to allow traffic when Redis is down (logs a server warning). This is for local recovery only.
+- **Production:** `RATE_LIMIT_FAIL_OPEN=true` is **rejected at startup** when `NODE_ENV=production`. Development/test alone does **not** fail open.
+- `NODE_ENV=test` / `development` without the flag still fail closed — match production semantics unless you explicitly opt in.
 
 ### Password reset
 

@@ -208,7 +208,8 @@ Critical variables:
 | `JWT_SECRET` | Session signing secret |
 | `CORS_ORIGIN` / `WEB_APP_URL` | Browser origin / invite & reset links |
 | `ENCRYPTION_KEY` | Webhook secret encryption (optional until webhooks) |
-| `TRUST_PROXY` | Opt-in reverse-proxy trust for `req.ip` (CLIENT_IP rules) |
+| `TRUST_PROXY` | Opt-in reverse-proxy trust for `req.ip` (CLIENT_IP rules + auth throttle). Requires `TRUSTED_PROXIES`. |
+| `TRUSTED_PROXIES` | Comma-separated **edge proxy** IPs/CIDRs (or `loopback` / `linklocal` / `uniquelocal`) when `TRUST_PROXY=true`. IPv4 CIDRs must be `/8` or longer; IPv6 `/16` or longer. `/0`, `*`, covering `/1` pairs, and other “trust all clients” allowlists are rejected. Prefer a single private edge CIDR (e.g. `10.0.0.0/8`) — never list arbitrary public client ranges. |
 | `SMTP_*` | Optional invitation + production password-reset email |
 
 Never commit real secrets. Do not derive invitation URLs from request `Host` headers — use `WEB_APP_URL`.
