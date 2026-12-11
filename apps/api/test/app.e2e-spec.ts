@@ -1368,6 +1368,121 @@ describe('RateGuard Lite (e2e)', () => {
         });
       }
     }, 90000);
+it('enforces ENDPOINT rules on the proxied path suffix (not /v1/gateway)', async () => {
+      expect(infrastructureReady).toBe(true);
+      expect(upstreamSchemaReady).toBe(true);
+
+      const email = `gw-ep-${Date.now()}@e2e.rateguard.test`;
+      const password = 'password123';
+      const token = await registerAndLoginBearer(
+        email,
+        password,
+        'Endpoint Rule User',
+      );
+
+      const orgs = await request(app.getHttpServer())
+        .get('/v1/organizations')
+        .set('Authorization', `Bearer ${token}`);
+      const orgId = orgs.body[0].id as string;
+      createdOrgIds.add(orgId);
+      const projects = await request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/projects`)
+        .set('Authorization', `Bearer ${token}`);
+      const projectId = projects.body[0].id as string;
+
+      const upstream = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/upstreams`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'EP Mock Upstream',
+          slug: 'ep-mock',
+          baseUrl: mockBaseUrl,
+          connectTimeoutMs: 3000,
+        });
+      expect([200, 201]).toContain(upstream.status);
+
+      const key = await request(app.getHttpServer())
+        .post(`/v1/organizations/${orgId}/projects/${projectId}/api-keys`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'endpoint-rule-key',
+          requestsPerMinute: 120,
+          requestsPerDay: 5000,
+        });
+      expect([200, 201]).toContain(key.status);
+      createdApiKeyIds.add(key.body.id);
+      const rawKey = key.body.rawKey as string;
+
+      const rule = await request(app.getHttpServer())
+        .post(
+          `/v1/organizations/${orgId}/projects/${projectId}/rate-limit-rules`,
+        )
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'users-endpoint',
+          scope: 'ENDPOINT',
+          matchMethod: 'GET',
+          matchPathPrefix: '/users',
+          limit: 1,
+          windowSeconds: 120,
+          priority: 10,
+        });
+      expect([200, 201]).toContain(rule.status);
+
+      const first = await request(app.getHttpServer())
+        .get('/v1/gateway/ep-mock/users/1')
+        .set('X-API-Key', rawKey);
+      expect([200, 201]).toContain(first.status);
+
+      const limited = await request(app.getHttpServer())
+        .get('/v1/gateway/ep-mock/users/2')
+        .set('X-API-Key', rawKey);
+      expect(limited.status).toBe(429);
+      expect(limited.headers['retry-after']).toBeDefined();
+
+      const other = await request(app.getHttpServer())
+        .get('/v1/gateway/ep-mock/orders/1')
+        .set('X-API-Key', rawKey);
+      expect([200, 201]).toContain(other.status);
+
+      // Segment-aware: /users must not match /users-admin
+      const adjacent = await request(app.getHttpServer())
+        .get('/v1/gateway/ep-mock/users-admin')
+        .set('X-API-Key', rawKey);
+      expect([200, 201]).toContain(adjacent.status);
+
+      // Encoded dot-segments rejected before enforcement/forwarding
+      const dots = await request(app.getHttpServer())
+        .get('/v1/gateway/ep-mock/users/%2e%2e/admin')
+        .set('X-API-Key', rawKey);
+      expect(dots.status).toBe(400);
+
+      if (analyticsSchemaReady) {
+        const activity = await request(app.getHttpServer())
+          .get(
+            `/v1/organizations/${orgId}/projects/${projectId}/analytics/activity?range=24h&page=1&pageSize=20`,
+          )
+          .set('Authorization', `Bearer ${token}`);
+        expect(activity.status).toBe(200);
+        const items = activity.body.items as Array<{
+          path: string;
+          statusCode: number;
+          rateLimited: boolean;
+        }>;
+        expect(
+          items.some(
+            (item) =>
+              item.path === '/users/2' &&
+              item.statusCode === 429 &&
+              item.rateLimited === true,
+          ),
+        ).toBe(true);
+        expect(
+          items.some((item) => item.path.startsWith('/v1/gateway/')),
+        ).toBe(false);
+      }
+    }, 60000);
+
   });
 
   describe('Phase 5A invitations & membership (requires invitations migration)', () => {

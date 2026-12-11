@@ -48,9 +48,31 @@ Project rules (`RateLimitRule`) add more windows:
 | `API_KEY` | The calling API key |
 | `USER` | Key owner `userId` |
 | `CLIENT_IP` | Express `req.ip` (enable `TRUST_PROXY=true` **and** `TRUSTED_PROXIES=<proxy CIDRs>` behind a trusted reverse proxy) |
-| `ENDPOINT` | Method + path prefix |
+| `ENDPOINT` | Method + **proxied** path prefix |
 
-**Matching:** optional `matchMethod` and `matchPathPrefix`.
+**Matching:** optional `matchMethod` and **segment-aware** `matchPathPrefix`:
+
+| Prefix | Matches | Does not match |
+|--------|---------|----------------|
+| `/users` | `/users`, `/users/123` | `/users-admin` |
+| `/api` | `/api`, `/api/v2` | `/apiv2` |
+| `/` | all paths | — |
+
+Trailing slashes on the prefix or path (except root) are ignored for comparison.
+
+**ENDPOINT path semantics (Gateway):** rules match the client path forwarded to the upstream — **excluding** `/v1/gateway` and the upstream slug. The same canonical path is used for rate-limit enforcement, analytics, and upstream joining.
+
+| Incoming gateway URL | Canonical path for `matchPathPrefix` |
+|----------------------|--------------------------------------|
+| `/v1/gateway/{slug}` | `/` |
+| `/v1/gateway/{slug}/users/123` | `/users/123` |
+
+Paths containing `.` / `..` segments (including single-decoded `%2e` / `%2e%2e` forms) are **rejected with 400** so matching cannot diverge from URL resolution. Encoded slashes (`%2F`) are preserved (no double-decode).
+
+Example: configure `matchPathPrefix=/users` to cover `/users` and `/users/123`. Do **not** put `/v1/gateway/...` in the prefix. Query strings are ignored. Non-gateway API-key routes continue to use their normal request path.
+
+**Policy Studio simulation** expects the **proxied** path (e.g. `/users/123`), not the internal Gateway URL (`/v1/gateway/{slug}/users/123`). Simulation uses the same segment-aware matcher as enforcement.
+
 **Precedence:** rules are ordered by `priority` (ascending) for evaluation order; **all matching rules are still AND-enforced** with policy windows (no bypass by alternate paths that still match a rule).
 **Policy binding:** if `policyId` is set, the rule applies only when that policy is the active resolved policy for the key; `policyId=null` applies for any policy in the project.
 

@@ -280,6 +280,133 @@ describe('RateLimitService', () => {
     expect(redis.eval).not.toHaveBeenCalled();
   });
 
+  it('matches ENDPOINT rules against the proxied path prefix (not /v1/gateway)', async () => {
+    resetPolicySchemaCacheForTests();
+    resetAdvancedRateLimitSchemaCacheForTests();
+    prisma.$queryRawUnsafe.mockResolvedValue([]);
+    prisma.rateLimitPolicy.findFirst.mockResolvedValue({
+      id: 'pol-ep',
+      projectId: 'project-1',
+      shortLimit: 100,
+      shortWindowSeconds: 60,
+      longLimit: 1000,
+      longWindowSeconds: 3600,
+      extraWindows: [],
+      status: 'ACTIVE',
+      isDefault: false,
+    });
+    prisma.rateLimitRule.findMany.mockResolvedValue([
+      {
+        id: 'rule-ep',
+        name: 'users-prefix',
+        scope: RateLimitRuleScope.ENDPOINT,
+        status: 'ACTIVE',
+        priority: 10,
+        limit: 1,
+        windowSeconds: 60,
+        matchMethod: 'GET',
+        matchPathPrefix: '/users',
+      },
+    ]);
+    redis.eval.mockResolvedValue([1, -1, 0, 1, 1, 1]);
+
+    const matched = await service.consume(
+      { ...apiKey, policyId: 'pol-ep' },
+      { method: 'GET', path: '/users/123', clientIp: '203.0.113.9' },
+    );
+    expect(matched.allowed).toBe(true);
+    const matchedKeys = redis.eval.mock.calls[0][1] as string[];
+    expect(matchedKeys.some((k) => k.includes('rule:rule-ep'))).toBe(true);
+
+    redis.eval.mockClear();
+    redis.eval.mockResolvedValue([1, -1, 0, 1, 1]);
+    const skipped = await service.consume(
+      { ...apiKey, policyId: 'pol-ep' },
+      {
+        method: 'GET',
+        path: '/v1/gateway/acme/users/123',
+        clientIp: '203.0.113.9',
+      },
+    );
+    expect(skipped.allowed).toBe(true);
+    const skippedKeys = redis.eval.mock.calls[0][1] as string[];
+    expect(skippedKeys.some((k) => k.includes('rule:rule-ep'))).toBe(false);
+
+    redis.eval.mockClear();
+    redis.eval.mockResolvedValue([1, -1, 0, 1, 1]);
+    const other = await service.consume(
+      { ...apiKey, policyId: 'pol-ep' },
+      { method: 'GET', path: '/orders/1', clientIp: '203.0.113.9' },
+    );
+    expect(other.allowed).toBe(true);
+    const otherKeys = redis.eval.mock.calls[0][1] as string[];
+    expect(otherKeys.some((k) => k.includes('rule:rule-ep'))).toBe(false);
+
+    redis.eval.mockClear();
+    redis.eval.mockResolvedValue([1, -1, 0, 1, 1]);
+    const adjacent = await service.consume(
+      { ...apiKey, policyId: 'pol-ep' },
+      { method: 'GET', path: '/users-admin', clientIp: '203.0.113.9' },
+    );
+    expect(adjacent.allowed).toBe(true);
+    const adjacentKeys = redis.eval.mock.calls[0][1] as string[];
+    expect(adjacentKeys.some((k) => k.includes('rule:rule-ep'))).toBe(false);
+  });
+
+  it('still applies API_KEY and USER rules regardless of gateway path shape', async () => {
+    resetPolicySchemaCacheForTests();
+    resetAdvancedRateLimitSchemaCacheForTests();
+    prisma.$queryRawUnsafe.mockResolvedValue([]);
+    prisma.rateLimitPolicy.findFirst.mockResolvedValue({
+      id: 'pol-key',
+      projectId: 'project-1',
+      shortLimit: 100,
+      shortWindowSeconds: 60,
+      longLimit: 1000,
+      longWindowSeconds: 3600,
+      extraWindows: [],
+      status: 'ACTIVE',
+      isDefault: false,
+    });
+    prisma.rateLimitRule.findMany.mockResolvedValue([
+      {
+        id: 'rule-key',
+        name: 'per-key',
+        scope: RateLimitRuleScope.API_KEY,
+        status: 'ACTIVE',
+        priority: 10,
+        limit: 5,
+        windowSeconds: 60,
+        matchMethod: null,
+        matchPathPrefix: null,
+      },
+      {
+        id: 'rule-user',
+        name: 'per-user',
+        scope: RateLimitRuleScope.USER,
+        status: 'ACTIVE',
+        priority: 20,
+        limit: 8,
+        windowSeconds: 60,
+        matchMethod: null,
+        matchPathPrefix: null,
+      },
+    ]);
+    redis.eval.mockResolvedValue([1, -1, 0, 1, 1, 1, 1]);
+
+    await service.consume(
+      { ...apiKey, policyId: 'pol-key' },
+      {
+        method: 'GET',
+        path: '/users/1',
+        clientIp: '203.0.113.9',
+      },
+    );
+    const keys = redis.eval.mock.calls[0][1] as string[];
+    expect(keys.some((k) => k.includes('rule:rule-key'))).toBe(true);
+    expect(keys.some((k) => k.includes('rule:rule-user'))).toBe(true);
+  });
+
   it('peeks current usage without calling Lua/eval', async () => {
     redis.get.mockResolvedValueOnce('1').mockResolvedValueOnce('2');
 

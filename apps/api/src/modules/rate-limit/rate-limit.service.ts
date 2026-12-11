@@ -31,6 +31,7 @@ import {
   POLICY_ADVANCED_SELECT,
   POLICY_BASE_SELECT,
 } from './advanced-schema';
+import { matchEndpointPathPrefix } from './path-prefix-match.util';
 import type {
   ConsumeContext,
   EffectiveRateLimits,
@@ -87,7 +88,13 @@ export class RateLimitService {
           select,
         });
         if (bound) {
-          return this.buildEffectiveFromPolicy(bound, 'api_key_policy', apiKey, context, advancedReady);
+          return this.buildEffectiveFromPolicy(
+            bound,
+            'api_key_policy',
+            apiKey,
+            context,
+            advancedReady,
+          );
         }
       }
 
@@ -293,7 +300,7 @@ export class RateLimitService {
     }
     if (rule.matchPathPrefix) {
       const path = context?.path || '';
-      if (!path.startsWith(rule.matchPathPrefix)) {
+      if (!matchEndpointPathPrefix(path, rule.matchPathPrefix)) {
         return false;
       }
     }
@@ -397,21 +404,32 @@ export class RateLimitService {
     for (const window of windows) {
       keys.push(buildRedisCounterKey(window, nowSeconds, 'multi'));
       argLimits.push(window.limit);
-      argTtls.push(window.windowSeconds + Math.min(3600, Math.max(60, window.windowSeconds)));
+      argTtls.push(
+        window.windowSeconds +
+          Math.min(3600, Math.max(60, window.windowSeconds)),
+      );
     }
 
-    const raw = (await this.redis.eval(
-      MULTI_WINDOW_LUA,
-      keys,
-      [windows.length, ...argLimits, ...argTtls],
-    )) as Array<string | number>;
+    const raw = (await this.redis.eval(MULTI_WINDOW_LUA, keys, [
+      windows.length,
+      ...argLimits,
+      ...argTtls,
+    ])) as Array<string | number>;
 
     const allowed = Number(raw[0]) === 1;
     const deniedIndex = Number(raw[1]);
     const retryAfter = Number(raw[2] || 0);
     const usedCounts = raw.slice(3).map((v) => Number(v));
 
-    return this.toDecision(limits, windows, usedCounts, allowed, deniedIndex, retryAfter, nowSeconds);
+    return this.toDecision(
+      limits,
+      windows,
+      usedCounts,
+      allowed,
+      deniedIndex,
+      retryAfter,
+      nowSeconds,
+    );
   }
 
   /** Preserve original dual-window Lua path for the common case (tests + perf). */
@@ -522,7 +540,12 @@ export class RateLimitService {
       primaryResetSeconds: primary?.resetSeconds ?? limits.shortWindowSeconds,
       retryAfterSeconds: allowed
         ? undefined
-        : retryAfterForDenial(usages, deniedIndex, retryAfter, primary?.resetSeconds),
+        : retryAfterForDenial(
+            usages,
+            deniedIndex,
+            retryAfter,
+            primary?.resetSeconds,
+          ),
       deniedBy,
       deniedWindowId,
     };
@@ -561,7 +584,10 @@ export class RateLimitService {
     apiKey: ApiKey,
     context?: ConsumeContext,
   ): Promise<
-    Omit<RateLimitDecision, 'allowed' | 'retryAfterSeconds' | 'deniedBy' | 'deniedWindowId'>
+    Omit<
+      RateLimitDecision,
+      'allowed' | 'retryAfterSeconds' | 'deniedBy' | 'deniedWindowId'
+    >
   > {
     const limits = await this.resolveEffectiveLimits(apiKey, context);
     const nowSeconds = Math.floor(Date.now() / 1000);

@@ -131,6 +131,15 @@ describe('ssrf.util', () => {
     );
   });
 
+  it('refuses path suffixes with ambiguous dot-segments', () => {
+    expect(() =>
+      joinUpstreamUrl('https://api.example.com/base', 'users/../admin', ''),
+    ).toThrow();
+    expect(() =>
+      joinUpstreamUrl('https://api.example.com/base', 'a/%2e%2e/b', ''),
+    ).toThrow();
+  });
+
   it('rejects hostnames when any resolved address is private', async () => {
     mockedLookup.mockResolvedValue([
       { address: '8.8.8.8', family: 4 },

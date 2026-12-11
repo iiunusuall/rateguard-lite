@@ -7,6 +7,7 @@ import {
   isMissingAnalyticsSchemaError,
 } from './analytics-schema';
 import { WebhookDeliveryService } from '../webhooks/webhook-delivery.service';
+import { normalizeEndpointPath } from '../gateway/gateway-endpoint-path.util';
 
 export type RecordGatewayEventInput = {
   projectId: string;
@@ -127,12 +128,7 @@ export class AnalyticsCollector {
 
   /** Strip query string and collapse path to a safe, bounded route. */
   normalizePath(rawPath: string): string {
-    const withoutQuery = (rawPath.split('?')[0] ?? '/').trim() || '/';
-    const cleaned = withoutQuery
-      .replace(/[\u0000-\u001f\u007f]/g, '')
-      .replace(/\/{2,}/g, '/')
-      .slice(0, 256);
-    return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+    return normalizeEndpointPath(rawPath);
   }
 
   /**

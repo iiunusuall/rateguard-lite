@@ -63,7 +63,7 @@ export default function ProjectPoliciesPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [simMethod, setSimMethod] = useState('GET');
-  const [simPath, setSimPath] = useState('/v1/example');
+  const [simPath, setSimPath] = useState('/users/123');
   const [simIp, setSimIp] = useState('');
   const [simKeyId, setSimKeyId] = useState('sim-key');
   const [simUserId, setSimUserId] = useState('sim-user');
@@ -662,13 +662,18 @@ export default function ProjectPoliciesPage() {
                   aria-label={t('policies.testMethod')}
                   placeholder={t('policies.testMethod')}
                 />
-                <Input
-                  className="ltr-isolate"
-                  value={simPath}
-                  onChange={(e) => setSimPath(e.target.value)}
-                  aria-label={t('policies.testPath')}
-                  placeholder={t('policies.testPath')}
-                />
+                <div className="space-y-1.5">
+                  <Input
+                    className="ltr-isolate"
+                    value={simPath}
+                    onChange={(e) => setSimPath(e.target.value)}
+                    aria-label={t('policies.testPath')}
+                    placeholder="/users/123"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t('policies.testPathHint')}
+                  </p>
+                </div>
                 <Input
                   className="ltr-isolate"
                   value={simIp}
@@ -990,7 +995,14 @@ export default function ProjectPoliciesPage() {
                 }))
               }
               placeholder={t('policies.rulePath')}
+              aria-describedby="policy-rule-path-hint"
             />
+            <p
+              id="policy-rule-path-hint"
+              className="text-xs text-muted md:col-span-2"
+            >
+              {t('policies.rulePathHint')}
+            </p>
             <Input
               type="number"
               min={1}

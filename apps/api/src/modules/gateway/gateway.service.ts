@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   GatewayTimeoutException,
   Injectable,
   Logger,
@@ -10,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiKey, Upstream, UpstreamStatus } from '@prisma/client';
 import type { Request } from 'express';
 import { PrismaService } from '../../prisma/prisma.service';
+import { GatewayEndpointPathError } from './gateway-endpoint-path.util';
 import { buildUpstreamRequestHeaders, filterUpstreamResponseHeaders } from './proxy-headers.util';
 import {
   ResponseTooLargeError,
@@ -86,6 +88,11 @@ export class GatewayService {
       targetUrl = resolved.url;
       addresses = resolved.addresses;
     } catch (error) {
+      if (error instanceof GatewayEndpointPathError) {
+        throw new BadRequestException(
+          'Unable to resolve gateway endpoint path',
+        );
+      }
       if (error instanceof UnsafeUpstreamUrlError) {
         this.logger.warn(
           `Blocked unsafe upstream for project=${apiKey.projectId} slug=${upstreamSlug}`,

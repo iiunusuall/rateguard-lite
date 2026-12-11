@@ -488,7 +488,9 @@ export const en = {
     testHint:
       'Dry-run only: no Redis counters, no upstream calls, and no policy persistence. Results are clearly labeled as a simulation.',
     testMethod: 'HTTP method',
-    testPath: 'Path',
+    testPath: 'Proxied endpoint path',
+    testPathHint:
+      'Use the proxied endpoint path that ENDPOINT rules see — not the internal Gateway URL. Gateway URL /v1/gateway/{slug}/users/123 → sample path /users/123. Prefix /users matches /users/123 but not /users-admin.',
     testClientIp: 'Client IP',
     testApiKeyId: 'Synthetic API key id',
     testUserId: 'Synthetic user id',
@@ -506,6 +508,8 @@ export const en = {
     rulePriority: 'Priority',
     ruleMethod: 'Match method (optional)',
     rulePath: 'Path prefix (optional)',
+    rulePathHint:
+      'ENDPOINT rules match the proxied path after the gateway slug — not /v1/gateway/{slug}/…. Example: gateway URL /v1/gateway/{slug}/users/123 → configure /users (segment-aware: matches /users/123, not /users-admin).',
     ruleLimit: 'Limit',
     ruleWindow: 'Window (seconds)',
     ruleBindPolicy: 'Bind to selected policy',

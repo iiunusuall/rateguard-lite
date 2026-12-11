@@ -34,10 +34,12 @@ Path after the slug is forwarded to the upstream base URL.
 ## Behavior
 
 1. Validate API key
-2. Enforce rate-limit policy
+2. Enforce rate-limit policy (`ENDPOINT` rules use the **proxied path** after `/{slug}`, e.g. `/users/123` — not `/v1/gateway/{slug}/users/123`). Ambiguous dot-segment paths are rejected before enforcement or forwarding.
 3. Resolve upstream by slug within the key’s project
-4. Forward method, path, query, and body
+4. Forward method, path, query, and body (same canonical path as step 2)
 5. Return upstream status/body (filtered headers)
+
+See [rate-limits.md](./rate-limits.md) for ENDPOINT `matchPathPrefix` semantics (segment-aware prefixes).
 
 ## Security constraints
 

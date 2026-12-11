@@ -1,5 +1,6 @@
 import { lookup } from 'dns/promises';
 import { isIP } from 'net';
+import { assertSafeEndpointPath } from './gateway-endpoint-path.util';
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -125,7 +126,11 @@ export function isPrivateOrReservedIp(hostname: string): boolean {
     return isPrivateOrReservedIp(mappedIpv4);
   }
 
-  if (lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
+  if (
+    lower.startsWith('fe80:') ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd')
+  ) {
     return true;
   }
   if (isIpv6UnspecifiedOrMulticast(hostname)) {
@@ -164,7 +169,9 @@ function toResolvedAddress(address: string): ResolvedAddress {
   const normalized = normalizeIpHostname(address);
   const version = isIP(normalized);
   if (version !== 4 && version !== 6) {
-    throw new UnsafeUpstreamUrlError('Upstream hostname resolved to an invalid address');
+    throw new UnsafeUpstreamUrlError(
+      'Upstream hostname resolved to an invalid address',
+    );
   }
   return { address: normalized, family: version };
 }
@@ -177,7 +184,9 @@ export function assertSafeUpstreamUrlSyntax(
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new UnsafeUpstreamUrlError('Upstream baseUrl must be a valid absolute URL');
+    throw new UnsafeUpstreamUrlError(
+      'Upstream baseUrl must be a valid absolute URL',
+    );
   }
 
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
@@ -192,7 +201,9 @@ export function assertSafeUpstreamUrlSyntax(
 
   const hostname = url.hostname.toLowerCase();
   if (!hostname) {
-    throw new UnsafeUpstreamUrlError('Upstream baseUrl must include a hostname');
+    throw new UnsafeUpstreamUrlError(
+      'Upstream baseUrl must include a hostname',
+    );
   }
 
   if (
@@ -200,7 +211,10 @@ export function assertSafeUpstreamUrlSyntax(
     hostname.endsWith('.localhost') ||
     hostname.endsWith('.local')
   ) {
-    if (!(options.allowLoopback && (hostname === 'localhost' || hostname.endsWith('.localhost')))) {
+    if (!(
+      options.allowLoopback &&
+      (hostname === 'localhost' || hostname.endsWith('.localhost'))
+    )) {
       throw new UnsafeUpstreamUrlError('Upstream hostname is not allowed');
     }
   }
@@ -264,7 +278,17 @@ export async function assertSafeUpstreamUrl(
   return resolved.url;
 }
 
-export function joinUpstreamUrl(baseUrl: string, pathSuffix: string, query: string): string {
+export function joinUpstreamUrl(
+  baseUrl: string,
+  pathSuffix: string,
+  query: string,
+): string {
+  // Defense in depth: refuse suffixes that URL.pathname would rewrite via
+  // dot-segment resolution (must stay aligned with canonicalizeEndpointPath).
+  assertSafeEndpointPath(
+    pathSuffix ? `/${pathSuffix.replace(/^\/+/, '')}` : '/',
+  );
+
   const base = new URL(baseUrl);
   const normalizedBasePath = base.pathname.replace(/\/+$/, '');
   const suffix = pathSuffix.replace(/^\/+/, '');

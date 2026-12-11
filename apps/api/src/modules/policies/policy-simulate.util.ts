@@ -1,4 +1,5 @@
 import { RateLimitRuleScope } from '@prisma/client';
+import { matchEndpointPathPrefix } from '../rate-limit/path-prefix-match.util';
 import type { ExtraWindowConfig } from '../rate-limit/rate-limit.types';
 
 export type SimulatePolicyInput = {
@@ -123,7 +124,7 @@ function ruleMatches(
   }
   if (rule.matchPathPrefix) {
     const path = sample.path || '';
-    if (!path.startsWith(rule.matchPathPrefix)) {
+    if (!matchEndpointPathPrefix(path, rule.matchPathPrefix)) {
       return { ok: false, reason: 'path_mismatch' };
     }
   }

@@ -63,6 +63,41 @@ describe('simulatePolicyEvaluation', () => {
     ).toBe(true);
   });
 
+  it('uses segment-aware path prefixes (same as enforcement)', () => {
+    const matched = simulatePolicyEvaluation(
+      basePolicy,
+      [
+        {
+          name: 'users',
+          scope: RateLimitRuleScope.ENDPOINT,
+          matchPathPrefix: '/users',
+          limit: 10,
+          windowSeconds: 60,
+        },
+      ],
+      { method: 'GET', path: '/users/123', apiKeyId: 'k1' },
+    );
+    expect(matched.matchedRules).toHaveLength(1);
+
+    const skipped = simulatePolicyEvaluation(
+      basePolicy,
+      [
+        {
+          name: 'users',
+          scope: RateLimitRuleScope.ENDPOINT,
+          matchPathPrefix: '/users',
+          limit: 10,
+          windowSeconds: 60,
+        },
+      ],
+      { method: 'GET', path: '/users-admin', apiKeyId: 'k1' },
+    );
+    expect(skipped.matchedRules).toHaveLength(0);
+    expect(skipped.skippedRules.some((r) => r.reason === 'path_mismatch')).toBe(
+      true,
+    );
+  });
+
   it('marks inactive policies in summary', () => {
     const result = simulatePolicyEvaluation(
       { ...basePolicy, status: 'INACTIVE' },

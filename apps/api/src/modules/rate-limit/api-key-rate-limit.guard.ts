@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   HttpException,
@@ -11,6 +12,10 @@ import { Request, Response } from 'express';
 import { ApiKey, GatewayEventCategory } from '@prisma/client';
 import { ApiKeysService } from '../api-keys/api-keys.service';
 import { AnalyticsCollector } from '../analytics/analytics.collector';
+import {
+  GatewayEndpointPathError,
+  resolveEndpointPathForRequest,
+} from '../gateway/gateway-endpoint-path.util';
 import { RateLimitService } from './rate-limit.service';
 import { applyRateLimitHeaders } from './rate-limit-headers.util';
 
@@ -34,6 +39,8 @@ export class ApiKeyRateLimitGuard implements CanActivate {
       throw new UnauthorizedException('Missing X-API-Key header');
     }
 
+    const endpointPath = this.resolveEndpointPath(request);
+
     const apiKey = await this.apiKeysService.findActiveByRawKey(rawKey);
     if (!apiKey) {
       const known = await this.apiKeysService.findByRawKey(rawKey);
@@ -42,7 +49,7 @@ export class ApiKeyRateLimitGuard implements CanActivate {
           projectId: known.projectId,
           apiKeyId: known.id,
           method: request.method,
-          path: this.analyticsCollector.normalizePath(request.path),
+          path: endpointPath,
           statusCode: HttpStatus.UNAUTHORIZED,
           category: GatewayEventCategory.CLIENT_AUTH,
           rateLimited: false,
@@ -55,7 +62,7 @@ export class ApiKeyRateLimitGuard implements CanActivate {
     try {
       decision = await this.rateLimitService.consume(apiKey, {
         method: request.method,
-        path: this.analyticsCollector.normalizePath(request.path),
+        path: endpointPath,
         clientIp: request.ip || request.socket.remoteAddress || null,
       });
     } catch (error: unknown) {
@@ -72,7 +79,7 @@ export class ApiKeyRateLimitGuard implements CanActivate {
         projectId: apiKey.projectId,
         apiKeyId: apiKey.id,
         method: request.method,
-        path: this.analyticsCollector.normalizePath(request.path),
+        path: endpointPath,
         statusCode: HttpStatus.TOO_MANY_REQUESTS,
         category: GatewayEventCategory.RATE_LIMITED,
         rateLimited: true,
@@ -102,5 +109,26 @@ export class ApiKeyRateLimitGuard implements CanActivate {
       return null;
     }
     return header.trim();
+  }
+
+  /**
+   * Canonical endpoint path for rate-limit ENDPOINT rules and analytics.
+   * Gateway requests use the proxied suffix (not `/v1/gateway/:slug/...`).
+   */
+  private resolveEndpointPath(request: Request): string {
+    try {
+      return resolveEndpointPathForRequest({
+        requestPath: request.path,
+        upstreamSlug: request.params?.upstreamSlug,
+        pathParam: request.params?.path,
+      });
+    } catch (error: unknown) {
+      if (error instanceof GatewayEndpointPathError) {
+        throw new BadRequestException(
+          'Unable to resolve gateway endpoint path',
+        );
+      }
+      throw error;
+    }
   }
 }

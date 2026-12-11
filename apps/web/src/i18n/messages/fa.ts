@@ -495,7 +495,9 @@ export const fa = {
     testHint:
       'فقط dry-run: بدون شمارنده Redis، بدون درخواست بالادستی و بدون ذخیره سیاست. نتایج به‌وضوح به‌عنوان شبیه‌سازی برچسب می‌خورند.',
     testMethod: 'روش HTTP',
-    testPath: 'مسیر',
+    testPath: 'مسیر نقطه پایانی پروکسی‌شده',
+    testPathHint:
+      'مسیر پروکسی‌شده‌ای را وارد کنید که قوانین ENDPOINT می‌بینند — نه URL داخلی گیت‌وی. آدرس گیت‌وی /v1/gateway/{slug}/users/123 ← مسیر نمونه /users/123. پیشوند /users با /users/123 منطبق است ولی با /users-admin نیست.',
     testClientIp: 'IP کلاینت',
     testApiKeyId: 'شناسه مصنوعی کلید API',
     testUserId: 'شناسه مصنوعی کاربر',
@@ -513,6 +515,8 @@ export const fa = {
     rulePriority: 'اولویت',
     ruleMethod: 'روش منطبق (اختیاری)',
     rulePath: 'پیشوند مسیر (اختیاری)',
+    rulePathHint:
+      'قوانین ENDPOINT با مسیر پروکسی‌شده بعد از اسلاگ گیت‌وی مطابقت دارند — نه /v1/gateway/{slug}/…. مثال: آدرس گیت‌وی /v1/gateway/{slug}/users/123 ← پیشوند /users (مرز سگمنت: با /users/123 منطبق است، با /users-admin نیست).',
     ruleLimit: 'سقف',
     ruleWindow: 'پنجره (ثانیه)',
     ruleBindPolicy: 'اتصال به سیاست انتخاب‌شده',
