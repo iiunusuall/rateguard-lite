@@ -80,6 +80,10 @@ docker compose up -d
 
 Inside the API container, database/redis hosts are `postgres` and `redis` (override with `API_DATABASE_URL` / `API_REDIS_URL` if needed).
 
+## Backups
+
+`npm run db:backup` and `npm run db:restore` run `pg_dump -Fc` / `pg_restore` inside the Postgres container. See [database.md](database.md). They do not print database passwords and they do not drop the database. Restore only a trusted operator backup. The SHA-256 sidecar detects corruption and does not prove who created the archive. Archive object types are not allowlisted, and restore runs as the configured database role (a superuser in the default Compose setup).
+
 ## Migrations in containers
 
 - Default API container **does not** run `prisma migrate deploy` on every start (`PRISMA_MIGRATE_ON_START=false`).

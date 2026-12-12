@@ -44,36 +44,90 @@ docker compose run --rm --no-deps \
 
 Set `PRISMA_MIGRATE_ON_START=true` only for simple single-node setups where you accept migrate-on-boot. Prefer the explicit step above for production.
 
-## Backup (PostgreSQL)
+## Backup and restore
 
-Example logical backup of the Compose database (adjust user/db to match `.env`).
-**Do not use `docker exec -t`** for dumps — a TTY can inject `\r` into the SQL file.
-
-```bash
-docker exec rateguard-postgres pg_dump -U rateguard rateguard_lite > backup.sql
-```
-
-PowerShell (avoid `Set-Content -Encoding utf8`, which writes a UTF-8 BOM that can break `psql` restore on Windows PowerShell 5.x). Prefer copying a file written inside the container:
-
-```powershell
-docker exec rateguard-postgres pg_dump -U rateguard -f /tmp/rateguard-backup.sql rateguard_lite
-docker cp rateguard-postgres:/tmp/rateguard-backup.sql .\backup.sql
-docker exec rateguard-postgres rm -f /tmp/rateguard-backup.sql
-```
-
-## Restore
+Operator commands (same on Linux, macOS, and Windows; Node.js runs them, Docker runs `pg_dump` / `pg_restore` inside the Postgres container):
 
 ```bash
-docker exec -i rateguard-postgres psql -U rateguard -d rateguard_lite < backup.sql
+npm run db:backup
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --dry-run
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --confirm YOUR_DB
 ```
 
-PowerShell:
+The tools read `POSTGRES_DB`, `POSTGRES_USER`, and the database name inside `DATABASE_URL` from the environment or the root `.env`. They never print passwords, connection URLs, or `PGPASSWORD`. An explicit `--database` selects the target. If `--database` is omitted and `POSTGRES_DB` disagrees with the database name in `DATABASE_URL`, the command stops.
 
-```powershell
-Get-Content -Raw .\backup.sql | docker exec -i rateguard-postgres psql -U rateguard -d rateguard_lite
+### Prerequisites
+
+- Docker, with the Compose Postgres container running (`rateguard-postgres` by default, override with `--container` or `POSTGRES_CONTAINER`).
+- The container image must include `pg_dump` and `pg_restore` (the `postgres:16-alpine` Compose image does).
+- The database role must be able to connect over the container's local socket without a password on the command line (`--no-password`). Do not pass the database password into these scripts.
+- Enough disk space for a custom-format dump. Backup files are written under `backups/` unless `--dir` or `RATEGUARD_BACKUP_DIR` is set.
+
+### Create a backup
+
+```bash
+npm run db:backup
 ```
 
-Stop writers (API) before destructive restores. Verify `_prisma_migrations` after restore. If you restore a database that contains encrypted webhook secrets or Upstream Bearer tokens, you must restore the matching `ENCRYPTION_KEY`.
+What it does:
+
+1. Runs `pg_dump -Fc` (custom format) inside the container. Output is not a SQL text file and is not passed through a TTY. Each attempt uses its own file inside the container.
+2. Publishes the dump and checksum with an exclusive hard link. An existing file is not overwritten. A second backup that uses the same timestamp stops and does not delete the published files.
+3. Checks the copy is non-empty, starts with the PostgreSQL custom-format header, and that `pg_restore --list` can read it.
+4. Writes `backups/rateguard-YYYYMMDDTHHMMSSZ.dump` and a sibling `.sha256` file.
+5. On Linux and macOS, restricts the dump and checksum to mode `0600` and the directory to `0700`. Windows stores the files without POSIX modes.
+6. Exits non-zero on any failure and removes only the partial files created by that attempt. A final dump is removed only when that same attempt published it and a later step in that attempt failed. Nothing is printed that includes the database password.
+
+Optional flags: `--database`, `--user`, `--container`, `--dir`, `--retain`.
+
+### Verify a backup
+
+Verification is part of `db:backup`. To check an existing file without restoring:
+
+```bash
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --dry-run
+```
+
+Dry-run checks the checksum and archive listing, prints the target database, and does not write data.
+
+### Retention
+
+`RATEGUARD_BACKUP_RETAIN` (default **14**, or `--retain`) is how many newest **verified** `rateguard-*.dump` files to keep. Retention runs only after the new backup has been verified.
+
+- The count must be an integer **≥ 1**. The tool will not delete the only valid backup.
+- Only regular files in the configured backup directory whose names match `rateguard-YYYYMMDDTHHMMSSZ.dump` and whose checksum matches are eligible.
+- Symlinks are not followed and are not deleted. A symlink inside the backup directory that points at another dump in that directory cannot cause retention to delete the target, and it does not count as a newer backup.
+- Files that fail verification, other filenames, and any path that resolves outside the backup directory are left untouched.
+
+### Trust boundary
+
+Restore only archives produced by this tool, or other dumps you created and trust. There is no allowlist of object types. `pg_restore` applies the archive as the configured database role (`--user`, default the Compose `POSTGRES_USER`). In the default Compose setup that role is a superuser. `--no-owner` and `--no-acl` skip ownership and grants from the archive. They do not make an untrusted archive safe.
+
+The `.sha256` sidecar detects corruption and truncation. It does not authenticate who created the backup. A file with a matching sidecar is treated as intact, not as a trusted origin.
+
+### Restore
+
+**Destructive.** Stop API writers first. The tool never runs `DROP DATABASE` or `CREATE DATABASE`. Each restore uses its own list file and its own copy of the dump inside the container, and cleanup removes only those paths.
+
+1. Create or choose the target database yourself. Restoring into a database that already has application objects requires `--replace-objects` (passes `pg_restore --clean --if-exists` for objects in the archive). Without that flag, `pg_restore` stops on conflicts and leaves existing objects in place.
+2. Confirm the printed target database name. `--confirm` must be exactly that name.
+3. Restore the matching `ENCRYPTION_KEY` with the dump if webhooks or Upstream Bearer tokens are stored. A database restore does not restore that key.
+4. After restore, confirm `_prisma_migrations` and start the API only when the schema matches the running build.
+
+```bash
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --dry-run
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --confirm rateguard_lite
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --confirm rateguard_lite --replace-objects
+```
+
+The restore command checks the dump header and SHA-256 sidecar **before** it copies the file into the container. A missing checksum, a checksum mismatch, or a file that is not a `rateguard-*.dump` custom archive is rejected. Exit code is non-zero on failure.
+
+### If backup or restore fails
+
+- A failed backup does not replace or delete a dump published by another attempt, including another attempt with the same timestamp. It does not run retention.
+- If a confirmed restore with `--replace-objects` fails partway, objects in the target database may already have been dropped. Restore the same verified dump again, or restore into a new empty database you create yourself.
+- Without `--replace-objects`, a failed restore does not drop existing objects. Fix the target (empty database, or re-run with `--replace-objects` only when you intend to replace them) and retry.
+- Do not mark Prisma migrations applied by hand to paper over a failed restore. See [production-migrations.md](production-migrations.md).
 
 ## Redis persistence expectations
 
