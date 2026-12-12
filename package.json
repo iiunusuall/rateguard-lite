@@ -26,7 +26,10 @@
     "prisma:generate": "npm run prisma:generate -w @rateguard/api",
     "prisma:migrate": "npm run prisma:migrate -w @rateguard/api",
     "prisma:deploy": "npm run prisma:deploy -w @rateguard/api",
-    "prisma:studio": "npm run prisma:studio -w @rateguard/api"
+    "prisma:studio": "npm run prisma:studio -w @rateguard/api",
+    "db:backup": "node scripts/db/backup.mjs",
+    "db:restore": "node scripts/db/restore.mjs",
+    "test:db-ops": "node --test --test-timeout 180000 scripts/db/ops.test.mjs"
   },
   "allowScripts": {
     "bcrypt@6.0.0": true,
