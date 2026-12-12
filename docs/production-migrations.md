@@ -46,8 +46,10 @@ Authoritative variable notes: [environment.md](environment.md). Security expecta
 Example (Compose service names may differ):
 
 ```bash
-docker exec rateguard-postgres pg_dump -U rateguard YOUR_DB_NAME > backup-pre-11100000.sql
+npm run db:backup
 ```
+
+The dump is a PostgreSQL custom-format file plus a SHA-256 sidecar under `backups/`. See [database.md](database.md) for verification, retention, and the confirmed restore command. Do not restore by piping SQL into the live database.
 
 Store the dump and the escrowed key material outside the application host.
 Do not print secret values into tickets or chat logs.
