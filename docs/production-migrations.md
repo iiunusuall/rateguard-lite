@@ -23,7 +23,8 @@ Distinguish **required** steps from **optional features** before cutover.
 | PostgreSQL backup before migrate | Yes | — |
 | Read-only invitation duplicate preflight | Yes (before tip migration) | — |
 | Discrete `prisma migrate deploy` | Yes | Migrate-on-start (`PRISMA_MIGRATE_ON_START=true`) only for simple single-node acceptance |
-| `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL`, `CORS_ORIGIN`, `WEB_APP_URL` / `NEXT_PUBLIC_API_URL` | Yes | — |
+| `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL`, `CORS_ORIGIN`, `WEB_APP_URL` | Yes | — |
+| Web browser API base (`NEXT_PUBLIC_API_URL` or same-origin `/v1`) | Yes (choose one topology) | Split-host absolute URL **or** reverse-proxy same-origin |
 | `ENCRYPTION_KEY` | Required before storing webhook secrets or Upstream Bearer tokens | Not required if those features stay unused |
 | `TRUST_PROXY` + `TRUSTED_PROXIES` | Required when the API sits behind a reverse proxy and you need true client IPs | Leave unset to use TCP peer address only |
 | SMTP (`SMTP_*`) | Required for production password-reset email delivery | Invitations still work via copy-link without SMTP |
@@ -45,7 +46,7 @@ Authoritative variable notes: [environment.md](environment.md). Security expecta
 Example (Compose service names may differ):
 
 ```bash
-docker exec -t rateguard-postgres pg_dump -U rateguard YOUR_DB_NAME > backup-pre-11100000.sql
+docker exec rateguard-postgres pg_dump -U rateguard YOUR_DB_NAME > backup-pre-11100000.sql
 ```
 
 Store the dump and the escrowed key material outside the application host.
@@ -132,7 +133,7 @@ Confirm on the **target** API/web hosts (values themselves stay private):
 - [ ] `REDIS_URL` reachable (production rate limits fail closed on Redis outage)
 - [ ] `CORS_ORIGIN` explicit allowlist (never `*`)
 - [ ] `WEB_APP_URL` trusted web origin for invite and password-reset links
-- [ ] `NEXT_PUBLIC_API_URL` matches the browser-reachable API base
+- [ ] Web topology chosen: same-origin reverse proxy (leave `NEXT_PUBLIC_API_URL` unset) **or** split hosts (`NEXT_PUBLIC_API_URL` = API origin and `CORS_ORIGIN` = web origin)
 - [ ] `GATEWAY_ALLOW_LOOPBACK` is **not** enabled
 - [ ] `RATE_LIMIT_FAIL_OPEN` is **not** enabled
 
@@ -205,9 +206,14 @@ Re-run the preflight query; it must still return zero rows.
 ## 7. API and frontend rollout (required)
 
 1. Deploy the API revision that matches the migrated schema.
-2. Deploy the web revision whose `NEXT_PUBLIC_API_URL` points at that API.
+2. Deploy the web revision for one of these self-hosted topologies:
+   - **Same public origin (recommended):** TLS reverse proxy serves the Next.js
+     UI and routes `/v1/*` to Nest. Leave `NEXT_PUBLIC_API_URL` unset so the
+     browser uses relative `/v1/...` (cookie SameSite stays same-site).
+   - **Split hosts:** set `NEXT_PUBLIC_API_URL` to the public API origin and set
+     API `CORS_ORIGIN` / `WEB_APP_URL` to the web origin.
 3. Prefer rolling or restart-based cutover with a process manager / Compose;
-   this repository does not define a cloud blue/green pipeline.
+   this repository does not define a hosted blue/green pipeline.
 4. Keep migrate-on-start off so a crash-looping API cannot repeatedly attempt
    migrate as a side effect of process restart.
 
@@ -223,11 +229,11 @@ place.
 |------------|--------|
 | PostgreSQL | `pg_isready` (or equivalent) against the target instance |
 | Redis | `redis-cli ping` (or equivalent) |
-| API | `GET /v1/health` — expect postgres and redis reported up |
+| API | `GET /v1/health` — expect JSON `status: "ok"` with postgres and redis up |
 
-Compose health wiring is described in [docker.md](docker.md). Do not treat a
-process that is merely listening as healthy if `/v1/health` reports a down
-dependency.
+Compose health wiring is described in [docker.md](docker.md). `/v1/health` can
+return **HTTP 200** with `status: "degraded"` when a dependency is down. Do not
+treat a listening process as ready unless the JSON `status` is `"ok"`.
 
 Redis outage behavior in production: auth and gateway rate-limit paths fail
 **closed** (503). That is intentional; do not enable `RATE_LIMIT_FAIL_OPEN`.

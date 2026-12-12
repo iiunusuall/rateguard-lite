@@ -6,13 +6,17 @@ import {
 } from './api-base';
 
 describe('resolveBrowserApiBase', () => {
-  it('uses relative empty base in production (same-origin /v1)', () => {
+  it('defaults to relative empty base in production when unset (same-origin /v1)', () => {
+    expect(resolveBrowserApiBase({ nodeEnv: 'production' })).toBe('');
+  });
+
+  it('honors NEXT_PUBLIC_API_URL in production for self-hosted split hosts', () => {
     expect(
       resolveBrowserApiBase({
         nodeEnv: 'production',
-        nextPublicApiUrl: 'https://should-not-use.onrender.com',
+        nextPublicApiUrl: 'https://api.example.com/',
       }),
-    ).toBe('');
+    ).toBe('https://api.example.com');
   });
 
   it('defaults to localhost Nest API in development', () => {
@@ -30,10 +34,16 @@ describe('resolveBrowserApiBase', () => {
     ).toBe('http://127.0.0.1:3000');
   });
 
-  it('allows explicit empty NEXT_PUBLIC_API_URL for relative local rewrites', () => {
+  it('allows explicit empty NEXT_PUBLIC_API_URL for relative same-origin /v1', () => {
     expect(
       resolveBrowserApiBase({
         nodeEnv: 'development',
+        nextPublicApiUrl: '',
+      }),
+    ).toBe('');
+    expect(
+      resolveBrowserApiBase({
+        nodeEnv: 'production',
         nextPublicApiUrl: '',
       }),
     ).toBe('');
@@ -56,7 +66,7 @@ describe('resolveGatewayApiBase', () => {
       resolveGatewayApiBase({
         nodeEnv: 'production',
       }),
-    ).toBe('https://YOUR_RENDER_API_HOST');
+    ).toBe('https://YOUR_PUBLIC_API_HOST');
   });
 
   it('falls back to NEXT_PUBLIC_API_URL then localhost in development', () => {

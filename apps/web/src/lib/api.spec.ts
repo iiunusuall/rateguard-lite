@@ -8,9 +8,9 @@ describe('apiFetch credentials and URL joining', () => {
     vi.unstubAllGlobals();
   });
 
-  it('includes credentials and uses a relative /v1 URL in production', async () => {
+  it('includes credentials and uses a relative /v1 URL in production when unset', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://should-not-be-used.onrender.com');
+    vi.stubEnv('NEXT_PUBLIC_API_URL', undefined as unknown as string);
 
     const fetchMock = vi.fn().mockResolvedValue({
       status: 200,
@@ -29,6 +29,27 @@ describe('apiFetch credentials and URL joining', () => {
         credentials: 'include',
         method: 'GET',
       }),
+    );
+  });
+
+  it('honors NEXT_PUBLIC_API_URL in production for self-hosted split hosts', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.example.com');
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      text: async () => '{}',
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { apiFetch, API_URL } = await import('./api');
+    expect(API_URL).toBe('https://api.example.com');
+
+    await apiFetch('/v1/auth/me');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.example.com/v1/auth/me',
+      expect.objectContaining({ credentials: 'include' }),
     );
   });
 

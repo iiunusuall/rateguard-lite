@@ -69,7 +69,14 @@ npm run start:prod -w @rateguard/api
 npm run start -w @rateguard/web
 ```
 
-Prefer a process manager and reverse proxy in real deployments. See [docker.md](docker.md), [database.md](database.md), [production-migrations.md](production-migrations.md), and [security.md](security.md).
+Prefer a process manager and **TLS reverse proxy** in real deployments.
+
+Self-hosted production web topologies:
+
+1. **Same public origin (recommended):** terminate TLS at the proxy; serve the Next.js UI from that origin; route `/v1/*` to the Nest API. Leave `NEXT_PUBLIC_API_URL` unset so the browser uses relative `/v1/...`.
+2. **Split hosts:** set `apps/web` `NEXT_PUBLIC_API_URL` to the public API origin and set API `CORS_ORIGIN` / `WEB_APP_URL` to the web origin.
+
+Apply migrations with `npm run prisma:deploy` before starting a new API revision (`PRISMA_MIGRATE_ON_START` defaults to `false`). See [docker.md](docker.md), [database.md](database.md), [production-migrations.md](production-migrations.md), and [security.md](security.md).
 
 ## Continuous integration
 

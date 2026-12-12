@@ -216,7 +216,7 @@ Never commit real secrets. Do not derive invitation URLs from request `Host` hea
 
 ## Database migrations
 
-Migrations live under `apps/api/prisma/migrations/` (init through `20261211060000_webhook_delivery_attempts`, including `20261211040000_upstream_auth` and `20261211050000_upstream_health`).
+Migrations live under `apps/api/prisma/migrations/` (init through tip `20261211100000_pending_invitation_normalized_email`, including upstream auth/health and webhook delivery history).
 
 ```bash
 npm run prisma:generate

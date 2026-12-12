@@ -27,19 +27,24 @@ Default URL: **http://localhost:3001** (API expected on **http://localhost:3000*
 Create `apps/web/.env.local` when you need overrides:
 
 ```bash
-# Local dashboard → Nest on the host (ignored in production builds; those use same-origin /v1)
+# Local dashboard → Nest on the host (development)
 NEXT_PUBLIC_API_URL=http://localhost:3000
 
-# Vercel → Render rewrite target (server-only origin, no path). Required when VERCEL=1.
-# RATEGUARD_API_PROXY_ORIGIN=https://your-api.onrender.com
+# Self-hosted production — pick one topology:
+# 1) Same public origin (recommended): leave NEXT_PUBLIC_API_URL unset; TLS reverse
+#    proxy serves this UI and routes /v1/* to Nest.
+# 2) Split hosts: set NEXT_PUBLIC_API_URL to the public API origin and allowlist
+#    the web origin on the API (CORS_ORIGIN / WEB_APP_URL).
+# NEXT_PUBLIC_API_URL=https://api.example.com
+
+# Optional Next.js rewrite target for /v1/* (absolute https origin only). Useful
+# when the web process must proxy to a separate API; not required when your edge
+# proxy already routes /v1 to Nest.
+# RATEGUARD_API_PROXY_ORIGIN=https://api.example.com
 
 # Public API host for Gateway curl examples (X-API-Key). Not used for cookie sessions.
-# NEXT_PUBLIC_GATEWAY_API_URL=https://your-api.onrender.com
+# NEXT_PUBLIC_GATEWAY_API_URL=https://api.example.com
 ```
-
-Production browser calls use relative `/v1/...` (same-origin rewrite). Do not point dashboard cookie auth at an absolute Render URL.
-
-`apps/web/vercel.json` sets `Cache-Control` / `CDN-Cache-Control: no-store` and disables rewrite caching for `/v1/*`.
 
 Do not put SMTP passwords or JWT secrets in the web env — those belong to the API operator environment only.
 

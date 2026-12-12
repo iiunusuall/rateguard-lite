@@ -46,31 +46,42 @@ Set `PRISMA_MIGRATE_ON_START=true` only for simple single-node setups where you 
 
 ## Backup (PostgreSQL)
 
-Example logical backup of the Compose database (adjust user/db to match `.env`):
+Example logical backup of the Compose database (adjust user/db to match `.env`).
+**Do not use `docker exec -t`** for dumps — a TTY can inject `\r` into the SQL file.
 
 ```bash
-docker exec -t rateguard-postgres pg_dump -U rateguard rateguard_lite > backup.sql
+docker exec rateguard-postgres pg_dump -U rateguard rateguard_lite > backup.sql
 ```
 
-PowerShell:
+PowerShell (avoid `Set-Content -Encoding utf8`, which writes a UTF-8 BOM that can break `psql` restore on Windows PowerShell 5.x). Prefer copying a file written inside the container:
 
 ```powershell
-docker exec -t rateguard-postgres pg_dump -U rateguard rateguard_lite | Set-Content -Encoding utf8 backup.sql
+docker exec rateguard-postgres pg_dump -U rateguard -f /tmp/rateguard-backup.sql rateguard_lite
+docker cp rateguard-postgres:/tmp/rateguard-backup.sql .\backup.sql
+docker exec rateguard-postgres rm -f /tmp/rateguard-backup.sql
 ```
 
 ## Restore
 
 ```bash
-Get-Content backup.sql | docker exec -i rateguard-postgres psql -U rateguard -d rateguard_lite
-```
-
-Or:
-
-```bash
 docker exec -i rateguard-postgres psql -U rateguard -d rateguard_lite < backup.sql
 ```
 
+PowerShell:
+
+```powershell
+Get-Content -Raw .\backup.sql | docker exec -i rateguard-postgres psql -U rateguard -d rateguard_lite
+```
+
 Stop writers (API) before destructive restores. Verify `_prisma_migrations` after restore. If you restore a database that contains encrypted webhook secrets or Upstream Bearer tokens, you must restore the matching `ENCRYPTION_KEY`.
+
+## Redis persistence expectations
+
+Redis holds **ephemeral fixed-window rate-limit counters** (TTL keys). Compose mounts `redis_data` at `/data` and Redis defaults to RDB snapshots (`appendonly` is off). That volume is useful for container restarts, but:
+
+- Counters expire with their windows; a Redis wipe only resets live usage snapshots until the next window.
+- PostgreSQL is the system of record for users, keys, policies, analytics events, and encrypted secrets.
+- Backups for disaster recovery must prioritize PostgreSQL (and escrowed `ENCRYPTION_KEY`). Do not treat a Redis dump as sufficient to restore RateGuard Lite.
 
 ## Gateway migrations (Phase 10.5)
 

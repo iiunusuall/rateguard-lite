@@ -5,11 +5,13 @@
 - Confirm Postgres and Redis containers are healthy: `docker compose ps`
 - Verify `DATABASE_URL` and `REDIS_URL` for **host** vs **in-compose** networking
 - Check `JWT_SECRET` is set
+- `GET /v1/health` may return HTTP 200 with `"status":"degraded"` when a dependency is down. Compose readiness requires JSON `status === "ok"`.
 
 ## Web cannot call API (CORS / network)
 
 - `CORS_ORIGIN` must match the browser origin (default web: `http://localhost:3001`). In development and test, `localhost` and `127.0.0.1` on that same port are both accepted. Production allowlists stay exact.
-- `NEXT_PUBLIC_API_URL` must point at the reachable API
+- Development: `NEXT_PUBLIC_API_URL` must point at the reachable API (default `http://localhost:3000`).
+- Production: either same-origin `/v1` behind a reverse proxy (leave `NEXT_PUBLIC_API_URL` unset) or set `NEXT_PUBLIC_API_URL` to the API origin for a split-host deploy.
 
 ## Analytics returns 503
 

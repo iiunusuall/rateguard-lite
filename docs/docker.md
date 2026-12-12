@@ -92,7 +92,9 @@ Inside the API container, database/redis hosts are `postgres` and `redis` (overr
 |---------|--------|
 | Postgres | `pg_isready` |
 | Redis | `redis-cli ping` |
-| API | `GET http://127.0.0.1:3000/v1/health` (Compose healthcheck) |
+| API | `GET http://127.0.0.1:3000/v1/health` — Compose requires HTTP success **and** JSON `status === "ok"` |
+
+`GET /v1/health` returns **HTTP 200** with `status: "degraded"` when Postgres or Redis is down (so the dashboard can show a warning). Operators and Compose must read the JSON `status` field; a listening process alone is not readiness.
 
 `depends_on` waits for postgres/redis healthy before starting the API.
 

@@ -71,7 +71,9 @@ When the API runs **inside** Compose, use service DNS names for DB/Redis unless 
 
 | Variable | Notes |
 |----------|--------|
-| `NEXT_PUBLIC_API_URL` | Browser-facing API base (default `http://localhost:3000`) |
+| `NEXT_PUBLIC_API_URL` | Browser cookie-session API base. Development default `http://localhost:3000`. In production, leave unset (or set to empty) for same-origin relative `/v1/...` behind a reverse proxy; or set the absolute API origin for a self-hosted split deploy and allowlist that web origin in API `CORS_ORIGIN`. |
+| `NEXT_PUBLIC_GATEWAY_API_URL` | Optional public API origin shown in Gateway curl examples (independent of cookie sessions). |
+| `RATEGUARD_API_PROXY_ORIGIN` | Optional Next.js server rewrite target for `/v1/*` (absolute `https://` origin only). Used when the web process must proxy to a separate API origin; not required when your reverse proxy already routes `/v1` to Nest. |
 
 Configured in `apps/web` env (for example `.env.local`), not via SMTP secrets.
 

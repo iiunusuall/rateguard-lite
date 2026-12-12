@@ -87,12 +87,14 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
+      # Require JSON status === "ok". HTTP 200 alone is not enough: /v1/health
+      # returns 200 with status "degraded" when Postgres or Redis is down.
       test:
         [
           'CMD',
           'node',
           '-e',
-          'fetch("http://127.0.0.1:3000/v1/health").then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
+          'fetch("http://127.0.0.1:3000/v1/health").then(async (r)=>{const j=await r.json().catch(()=>null); process.exit(r.ok&&j&&j.status==="ok"?0:1)}).catch(()=>process.exit(1))',
         ]
       interval: 10s
       timeout: 5s

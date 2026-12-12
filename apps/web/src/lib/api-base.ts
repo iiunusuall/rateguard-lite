@@ -7,18 +7,18 @@ export function resolveBrowserApiBase(env: {
   nextPublicApiUrl?: string;
 }): string {
   const nodeEnv = env.nodeEnv ?? 'development';
-  // Production (and `next build` / Vercel runtime): same-origin relative `/v1/...`
-  // via the Next/Vercel rewrite. Ignore NEXT_PUBLIC_API_URL so an absolute Render
-  // URL cannot break SameSite=Lax cookie auth.
-  if (nodeEnv === 'production') {
+  const explicit = env.nextPublicApiUrl?.trim();
+  // Explicit empty string → relative same-origin `/v1/...` (reverse-proxy or rewrite).
+  if (env.nextPublicApiUrl !== undefined && explicit === '') {
     return '';
   }
-  const explicit = env.nextPublicApiUrl?.trim();
+  // Prefer an explicit browser API origin when set (self-hosted split hosts with CORS).
   if (explicit !== undefined && explicit !== '') {
     return explicit.replace(/\/$/, '');
   }
-  // Explicit empty string → relative (useful for local rewrite experiments).
-  if (env.nextPublicApiUrl !== undefined && explicit === '') {
+  // Production default: same-origin relative `/v1/...` (TLS reverse proxy or
+  // RATEGUARD_API_PROXY_ORIGIN rewrite). Development defaults to local Nest.
+  if (nodeEnv === 'production') {
     return '';
   }
   return 'http://localhost:3000';
@@ -39,7 +39,7 @@ export function resolveGatewayApiBase(env: {
   const nodeEnv = env.nodeEnv ?? 'development';
   if (nodeEnv === 'production') {
     // Do not fall back to the relative browser base or a cookie-proxy path.
-    return 'https://YOUR_RENDER_API_HOST';
+    return 'https://YOUR_PUBLIC_API_HOST';
   }
 
   const local = env.nextPublicApiUrl?.trim().replace(/\/$/, '');
