@@ -23,6 +23,11 @@ import {
   Settings,
   Timer,
   TriangleAlert,
+  BookOpen,
+  ClipboardList,
+  Shield,
+  Users,
+  Webhook,
   X,
 } from 'lucide-react';
 import { RATEGUARD_SERVICE_NAME } from '@rateguard/shared';
@@ -32,7 +37,10 @@ import { LanguageSwitcher } from '@/components/layout/language-switcher';
 import { ThemeSwitcher } from '@/components/layout/theme-switcher';
 import {
   analyticsSectionHref,
+  readWorkspaceContext,
+  WORKSPACE_CONTEXT_CHANGE_EVENT,
   type AnalyticsSection,
+  type WorkspaceContext,
 } from '@/features/analytics/workspace-context';
 import { cn } from '@/lib/utils';
 import { ApiError } from '@/lib/api';
@@ -46,6 +54,7 @@ type NavItem = {
   href: string;
   label: string;
   icon: typeof LayoutDashboard;
+  isActive?: (path: string) => boolean;
 };
 
 const analyticsIcons: Record<AnalyticsSection, typeof Activity> = {
@@ -72,6 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const monitoringActive =
     pathname === '/monitoring' || pathname.startsWith('/monitoring/');
   const [monitoringOpen, setMonitoringOpen] = useState(monitoringActive);
+  const [workspace, setWorkspace] = useState<WorkspaceContext>({});
 
   useEffect(() => {
     try {
@@ -98,6 +108,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   useEffect(() => {
+    const syncWorkspace = () => setWorkspace(readWorkspaceContext());
+    syncWorkspace();
+    window.addEventListener(WORKSPACE_CONTEXT_CHANGE_EVENT, syncWorkspace);
+    window.addEventListener('storage', syncWorkspace);
+    return () => {
+      window.removeEventListener(WORKSPACE_CONTEXT_CHANGE_EVENT, syncWorkspace);
+      window.removeEventListener('storage', syncWorkspace);
+    };
+  }, [pathname]);
+
+  useEffect(() => {
     if (!mobileOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMobileOpen(false);
@@ -111,7 +132,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [mobileOpen]);
 
-  const workspaceNav: NavItem[] = [
+  const controlNav: NavItem[] = [
     {
       href: '/dashboard',
       label: t('nav.dashboard'),
@@ -130,6 +151,75 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       label: t('nav.profile'),
       icon: Settings,
     },
+  ];
+
+  const learnNav: NavItem[] = [
+    {
+      href: '/learn',
+      label: t('nav.learn'),
+      icon: BookOpen,
+    },
+  ];
+
+  const operateProjectBase =
+    workspace.orgId && workspace.projectId
+      ? `/organizations/${workspace.orgId}/projects/${workspace.projectId}`
+      : null;
+
+  const operateOrgBase = workspace.orgId
+    ? `/organizations/${workspace.orgId}`
+    : null;
+
+  const operateNav: NavItem[] = [
+    ...(operateProjectBase
+      ? [
+          {
+            href: operateProjectBase,
+            label: t('nav.apiKeys'),
+            icon: KeyRound,
+            isActive: (path: string) => path === operateProjectBase,
+          },
+          {
+            href: `${operateProjectBase}/policies`,
+            label: t('nav.policies'),
+            icon: Shield,
+            isActive: (path: string) =>
+              path.startsWith(`${operateProjectBase}/policies`),
+          },
+          {
+            href: `${operateProjectBase}/upstreams`,
+            label: t('nav.upstreams'),
+            icon: Server,
+            isActive: (path: string) =>
+              path.startsWith(`${operateProjectBase}/upstreams`),
+          },
+          {
+            href: `${operateProjectBase}/webhooks`,
+            label: t('nav.webhooks'),
+            icon: Webhook,
+            isActive: (path: string) =>
+              path.startsWith(`${operateProjectBase}/webhooks`),
+          },
+        ]
+      : []),
+    ...(operateOrgBase
+      ? [
+          {
+            href: `${operateOrgBase}/members`,
+            label: t('nav.members'),
+            icon: Users,
+            isActive: (path: string) =>
+              path.startsWith(`${operateOrgBase}/members`),
+          },
+          {
+            href: `${operateOrgBase}/audit`,
+            label: t('nav.audit'),
+            icon: ClipboardList,
+            isActive: (path: string) =>
+              path.startsWith(`${operateOrgBase}/audit`),
+          },
+        ]
+      : []),
   ];
 
   const analyticsItems: Array<{
@@ -220,13 +310,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return null;
   }
 
+  function truncateContextId(id: string, max = 8) {
+    return id.length > max ? `${id.slice(0, max)}…` : id;
+  }
+
+  const workspaceHint =
+    workspace.orgId && workspace.projectId
+      ? `${truncateContextId(workspace.orgId)} / ${truncateContextId(workspace.projectId)}`
+      : null;
+
   function navLinkClass(active: boolean, compact = false) {
     return cn(
-      'relative inline-flex items-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]',
-      compact ? 'justify-center px-2 py-2' : 'gap-2.5 px-2.5 py-1.5',
+      'relative inline-flex h-8 items-center rounded-[var(--radius-sm)] text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]',
+      compact ? 'justify-center px-2' : 'gap-2.5 px-2.5',
       active
         ? 'bg-sidebar-active text-sidebar-active-foreground'
-        : 'text-sidebar-foreground hover:bg-surface-muted hover:text-foreground',
+        : 'text-sidebar-foreground hover:bg-sidebar-hover hover:text-sidebar-brand',
+    );
+  }
+
+  function activeRail(active: boolean, compact: boolean) {
+    if (compact) return null;
+    return (
+      <span
+        className={cn(
+          'absolute inset-y-1.5 start-0 w-0.5 rounded-full bg-primary transition-opacity',
+          active ? 'opacity-100' : 'opacity-0',
+        )}
+        aria-hidden
+      />
     );
   }
 
@@ -235,8 +347,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex flex-col gap-0.5">
         {items.map((item) => {
           const Icon = item.icon;
-          const active =
-            item.href === '/dashboard'
+          const active = item.isActive
+            ? item.isActive(pathname)
+            : item.href === '/dashboard'
               ? pathname === '/dashboard'
               : pathname.startsWith(item.href);
           return (
@@ -247,16 +360,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className={navLinkClass(active, compact)}
               onClick={() => setMobileOpen(false)}
             >
-              {!compact ? (
-                <span
-                  className={cn(
-                    'absolute inset-y-1 start-0 w-0.5 rounded-full bg-primary transition-opacity',
-                    active ? 'opacity-100' : 'opacity-0',
-                  )}
-                  aria-hidden
-                />
-              ) : null}
-              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+              {activeRail(active, compact)}
+              <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden />
               {!compact ? <span className="truncate">{item.label}</span> : null}
             </Link>
           );
@@ -281,16 +386,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             setMonitoringOpen((open) => !open);
           }}
         >
-          {!compact ? (
-            <span
-              className={cn(
-                'absolute inset-y-1 start-0 w-0.5 rounded-full bg-primary transition-opacity',
-                monitoringActive ? 'opacity-100' : 'opacity-0',
-              )}
-              aria-hidden
-            />
-          ) : null}
-          <Activity className="h-4 w-4 shrink-0" aria-hidden />
+          {activeRail(monitoringActive, compact)}
+          <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden />
           {!compact ? (
             <>
               <span className="min-w-0 flex-1 truncate text-start">
@@ -307,7 +404,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ) : null}
         </button>
         {!compact && monitoringOpen ? (
-          <div className="ms-3 space-y-0.5 border-s border-border ps-2">
+          <div className="ms-3 space-y-0.5 border-s border-sidebar-border ps-2">
             {analyticsItems.map((item) => {
               const href = analyticsSectionHref(item.section);
               const Icon = analyticsIcons[item.section];
@@ -319,13 +416,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   href={href}
                   onClick={() => setMobileOpen(false)}
                   className={cn(
-                    'relative inline-flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]',
+                    'relative inline-flex h-7 w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]',
                     active
                       ? 'bg-sidebar-active text-sidebar-active-foreground'
-                      : 'text-sidebar-foreground hover:bg-surface-muted hover:text-foreground',
+                      : 'text-sidebar-foreground hover:bg-sidebar-hover hover:text-sidebar-brand',
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <Icon
+                    className="h-3.5 w-3.5 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden
+                  />
                   <span className="truncate">{item.label}</span>
                 </Link>
               );
@@ -334,14 +435,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               href="/monitoring/health"
               onClick={() => setMobileOpen(false)}
               className={cn(
-                'relative inline-flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]',
+                'relative inline-flex h-7 w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]',
                 pathname === '/monitoring/health' ||
                   pathname.startsWith('/monitoring/health/')
                   ? 'bg-sidebar-active text-sidebar-active-foreground'
-                  : 'text-sidebar-foreground hover:bg-surface-muted hover:text-foreground',
+                  : 'text-sidebar-foreground hover:bg-sidebar-hover hover:text-sidebar-brand',
               )}
             >
-              <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <HeartPulse
+                className="h-3.5 w-3.5 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden
+              />
               <span className="truncate">{t('analyticsNav.health')}</span>
             </Link>
           </div>
@@ -350,26 +455,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  function navSectionLabel(label: string, compact: boolean) {
+    if (compact) return null;
+    return (
+      <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted">
+        {label}
+      </p>
+    );
+  }
+
   function navContent(compact = false) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-5">
         <div>
-          {!compact ? (
-            <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-subtle">
-              {t('nav.workspace')}
-            </p>
-          ) : null}
-          <nav aria-label={t('nav.workspace')} className="space-y-0.5">
-            {renderNav(workspaceNav, compact)}
-            {monitoringNav(compact)}
-          </nav>
+          {navSectionLabel(t('nav.control'), compact)}
+          <nav aria-label={t('nav.control')}>{renderNav(controlNav, compact)}</nav>
         </div>
         <div>
-          {!compact ? (
-            <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-subtle">
-              {t('nav.account')}
+          {navSectionLabel(t('nav.operate'), compact)}
+          {operateNav.length > 0 ? (
+            <nav aria-label={t('nav.operate')}>
+              {renderNav(operateNav, compact)}
+            </nav>
+          ) : compact ? null : (
+            <p className="px-2.5 text-xs leading-relaxed text-sidebar-muted">
+              {t('nav.operatePickWorkspace')}
             </p>
-          ) : null}
+          )}
+        </div>
+        <div>
+          {navSectionLabel(t('nav.observe'), compact)}
+          <nav aria-label={t('nav.observe')}>{monitoringNav(compact)}</nav>
+        </div>
+        <div>
+          {navSectionLabel(t('nav.learn'), compact)}
+          <nav aria-label={t('nav.learn')}>{renderNav(learnNav, compact)}</nav>
+        </div>
+        <div>
+          {navSectionLabel(t('nav.account'), compact)}
           <nav aria-label={t('nav.account')}>
             {renderNav(accountNav, compact)}
           </nav>
@@ -380,22 +503,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   function sidebarFooter(compact = false) {
     return (
-      <div className="mt-auto space-y-3 border-t border-border pt-3">
+      <div className="mt-auto space-y-3 border-t border-sidebar-border pt-3">
         {!compact ? (
-          <>
-            <ThemeSwitcher fullWidth className="px-1" />
-            <p className="truncate px-2.5 text-xs text-muted ltr-isolate">
-              {sessionQuery.data!.user.email}
-            </p>
-          </>
+          <p className="truncate px-2.5 font-mono text-[11px] text-sidebar-muted ltr-isolate">
+            {sessionQuery.data!.user.email}
+          </p>
+        ) : null}
+        {!compact ? (
+          <div className="space-y-2 px-1 md:hidden">
+            <ThemeSwitcher fullWidth />
+            <LanguageSwitcher fullWidth />
+          </div>
         ) : (
-          <ThemeSwitcher compact className="justify-center" />
+          <div className="flex flex-col items-center gap-2 md:hidden">
+            <ThemeSwitcher compact />
+            <LanguageSwitcher compact />
+          </div>
         )}
         <Button
           variant="ghost"
           size="sm"
           className={cn(
-            'text-muted',
+            'text-sidebar-foreground hover:bg-sidebar-hover hover:text-sidebar-brand',
             compact
               ? 'w-full justify-center px-0'
               : 'w-full justify-start gap-2 px-2.5',
@@ -415,13 +544,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  function brandBlock(compact: boolean, titleId?: string) {
+    if (compact) return null;
+    return (
+      <div className="min-w-0 flex-1">
+        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-primary ltr-isolate">
+          {RATEGUARD_SERVICE_NAME}
+        </p>
+        <p
+          id={titleId}
+          className="mt-0.5 text-base font-semibold tracking-tight text-sidebar-brand"
+        >
+          {t('brand.name')}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-background">
       <div className="mx-auto flex min-h-screen max-w-[90rem]">
         <aside
           className={cn(
-            'hidden shrink-0 flex-col border-e border-border bg-sidebar transition-[width] duration-[var(--motion-base)] md:flex',
-            collapsed ? 'w-[4.25rem] px-2 py-4' : 'w-64 px-3 py-5',
+            'hidden shrink-0 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-[var(--motion-base)] md:flex',
+            collapsed ? 'w-16 px-2 py-4' : 'w-[15.5rem] px-3 py-5',
           )}
         >
           <div
@@ -430,20 +576,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               collapsed ? 'justify-center px-0' : 'px-2.5',
             )}
           >
-            {!collapsed ? (
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-primary/70 ltr-isolate">
-                  {RATEGUARD_SERVICE_NAME}
-                </p>
-                <p className="mt-0.5 text-base font-semibold tracking-tight text-foreground">
-                  {t('brand.name')}
-                </p>
-              </div>
-            ) : null}
+            {brandBlock(collapsed)}
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-8 w-8 shrink-0 px-0 text-sidebar-foreground hover:bg-sidebar-hover hover:text-sidebar-brand"
               aria-label={
                 collapsed
                   ? t('theme.expandSidebar')
@@ -458,7 +595,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </Button>
           </div>
-          {navContent(collapsed)}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {navContent(collapsed)}
+          </div>
           {sidebarFooter(collapsed)}
         </aside>
 
@@ -480,14 +619,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Menu className="h-4 w-4" />
                 )}
               </Button>
-              <p className="truncate text-sm font-semibold text-foreground">
+              <p className="truncate text-sm font-semibold tracking-tight text-foreground">
                 {t('brand.name')}
               </p>
             </div>
             <div className="ms-auto flex min-w-0 items-center gap-2 sm:gap-3">
+              {workspaceHint ? (
+                <p
+                  className="hidden max-w-[10rem] truncate font-mono text-[11px] text-muted lg:block ltr-isolate"
+                  title={t('nav.workspace')}
+                >
+                  {workspaceHint}
+                </p>
+              ) : null}
+              <Link
+                href="/learn"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] text-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]"
+                aria-label={t('nav.help')}
+              >
+                <BookOpen className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+              </Link>
+              <ThemeSwitcher compact className="hidden md:inline-flex" />
+              <LanguageSwitcher compact className="hidden md:inline-flex" />
               <ThemeSwitcher compact className="md:hidden" />
               <LanguageSwitcher compact className="md:hidden" />
-              <p className="hidden max-w-[14rem] truncate text-sm text-muted md:block ltr-isolate">
+              <p className="hidden max-w-[14rem] truncate font-mono text-xs text-muted md:block ltr-isolate">
                 {sessionQuery.data.user.email}
               </p>
             </div>
@@ -511,24 +667,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-labelledby={drawerTitleId}
-            className="absolute inset-y-0 start-0 flex w-[min(18.5rem,88vw)] max-w-full flex-col border-e border-border bg-sidebar px-3 py-4 shadow-[var(--shadow-lg)] animate-[rg-drawer-in_var(--motion-base)_ease]"
+            className="absolute inset-y-0 start-0 flex w-[min(18.5rem,88vw)] max-w-full flex-col border-e border-sidebar-border bg-sidebar px-3 py-4 text-sidebar-foreground shadow-[var(--shadow-lg)] animate-[rg-drawer-in_var(--motion-base)_ease]"
           >
             <div className="mb-4 flex items-start gap-2 px-2.5">
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-primary/70 ltr-isolate">
-                  {RATEGUARD_SERVICE_NAME}
-                </p>
-                <p
-                  id={drawerTitleId}
-                  className="mt-0.5 text-base font-semibold tracking-tight text-foreground"
-                >
-                  {t('brand.name')}
-                </p>
-              </div>
+              {brandBlock(false, drawerTitleId)}
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 w-8 shrink-0 px-0"
+                className="h-8 w-8 shrink-0 px-0 text-sidebar-foreground hover:bg-sidebar-hover hover:text-sidebar-brand"
                 aria-label={t('nav.closeMenu')}
                 onClick={() => setMobileOpen(false)}
               >

@@ -41,6 +41,7 @@ function ApiKeysContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.apiKeys')}
       description={t('analyticsNav.apiKeysDescription')}
+      helpArticleId="feat-api-keys"
       loading={keysQuery.isLoading}
       schemaMissing={schemaMissing}
       forbidden={forbidden}

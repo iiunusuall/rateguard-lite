@@ -125,6 +125,14 @@ function LoginForm() {
             {t('auth.register')}
           </Link>
         </p>
+        <p className="mt-3 text-center text-sm text-muted">
+          <Link
+            href="/learn"
+            className="font-medium text-primary hover:underline"
+          >
+            {t('home.heroCtaSecondary')}
+          </Link>
+        </p>
       </CardContent>
     </Card>
   );

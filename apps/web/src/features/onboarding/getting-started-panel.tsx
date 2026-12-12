@@ -106,6 +106,13 @@ export function GettingStartedPanel(props: {
       <CardHeader>
         <CardTitle>{t('gettingStarted.title')}</CardTitle>
         <CardDescription>{t('gettingStarted.body')}</CardDescription>
+        <p className="pt-1 text-xs text-muted">{t('learn.progressHint')}</p>
+        <Link
+          href="/learn/getting-started"
+          className="inline-flex text-sm font-medium text-primary hover:underline"
+        >
+          {t('help.continueLearning')}
+        </Link>
       </CardHeader>
       <CardContent className="space-y-4">
         <ol className="space-y-2">

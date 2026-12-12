@@ -64,6 +64,7 @@ function ErrorsContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.errors')}
       description={t('analyticsNav.errorsDescription')}
+      helpArticleId="feat-analytics"
       loading={
         overviewQuery.isLoading ||
         timeseriesQuery.isLoading ||

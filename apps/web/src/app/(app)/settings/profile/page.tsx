@@ -10,8 +10,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PageHeader } from '@/components/ui/page-header';
+import { Skeleton } from '@/components/ui/skeleton';
 import { LanguageSwitcher } from '@/components/layout/language-switcher';
 import { ThemeSwitcher } from '@/components/layout/theme-switcher';
+import { HelpTrigger } from '@/components/help/help-trigger';
 import {
   Card,
   CardContent,
@@ -73,6 +75,7 @@ export default function ProfilePage() {
       <PageHeader
         title={t('profile.title')}
         description={t('profile.subtitle')}
+        helpArticleId="feat-profile"
       />
 
       <Card>
@@ -82,7 +85,11 @@ export default function ProfilePage() {
         </CardHeader>
         <CardContent className="p-4 pt-2">
           {profileQuery.isLoading ? (
-            <p className="text-sm text-muted">{t('profile.loading')}</p>
+            <div className="space-y-3" aria-hidden>
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-9 w-28" />
+            </div>
           ) : null}
           {profileQuery.isError ? (
             <div className="space-y-3">
@@ -151,11 +158,14 @@ export default function ProfilePage() {
         </CardHeader>
         <CardContent className="space-y-3 p-4 pt-2">
           <p className="text-sm text-muted">{t('profile.passwordResetHint')}</p>
-          <Link href="/forgot-password">
-            <Button size="sm" variant="secondary">
-              {t('profile.requestPasswordReset')}
-            </Button>
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/forgot-password">
+              <Button size="sm" variant="secondary">
+                {t('profile.requestPasswordReset')}
+              </Button>
+            </Link>
+            <HelpTrigger articleId="feat-profile" label={t('help.learnMore')} />
+          </div>
         </CardContent>
       </Card>
 

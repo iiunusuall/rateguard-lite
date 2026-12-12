@@ -20,7 +20,7 @@ export default function AuthLayout({
         <aside className="rg-auth-brand-panel">
           <div className="space-y-8">
             <Link href="/" className="inline-flex items-start gap-3 group">
-              <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm transition-transform duration-[var(--motion-fast)] group-hover:scale-[1.03]">
+              <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary text-primary-foreground">
                 <ShieldCheck className="h-5 w-5" aria-hidden />
               </span>
               <span className="min-w-0">

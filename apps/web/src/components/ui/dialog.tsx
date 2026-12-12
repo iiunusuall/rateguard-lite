@@ -10,9 +10,11 @@ type DialogProps = {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
-  children: React.ReactNode;
+  children?: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  closeLabel: string;
+  backdropLabel: string;
 };
 
 export function Dialog({
@@ -23,6 +25,8 @@ export function Dialog({
   children,
   footer,
   className,
+  closeLabel,
+  backdropLabel,
 }: DialogProps) {
   React.useEffect(() => {
     if (!open) return;
@@ -44,7 +48,7 @@ export function Dialog({
     <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center">
       <button
         type="button"
-        aria-label="Close dialog backdrop"
+        aria-label={backdropLabel}
         className="absolute inset-0 bg-black/50 backdrop-blur-[1px] transition-opacity"
         onClick={() => onOpenChange(false)}
       />
@@ -53,7 +57,7 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby="rg-dialog-title"
         className={cn(
-          'relative z-10 w-full max-w-lg rounded-xl border border-border bg-surface p-5 shadow-[var(--shadow-lg)] animate-[rg-fade-in_var(--motion-base)_ease]',
+          'relative z-10 w-full max-w-lg rounded-[var(--radius)] border border-border bg-surface-elevated p-5 shadow-[var(--shadow-lg)] animate-[rg-fade-in_var(--motion-base)_ease]',
           className,
         )}
       >
@@ -61,7 +65,7 @@ export function Dialog({
           <div className="min-w-0 space-y-1">
             <h2
               id="rg-dialog-title"
-              className="text-lg font-semibold text-foreground"
+              className="text-lg font-semibold tracking-tight text-foreground"
             >
               {title}
             </h2>
@@ -73,7 +77,7 @@ export function Dialog({
             type="button"
             size="sm"
             variant="ghost"
-            aria-label="Close"
+            aria-label={closeLabel}
             onClick={() => onOpenChange(false)}
           >
             <X className="h-4 w-4" />

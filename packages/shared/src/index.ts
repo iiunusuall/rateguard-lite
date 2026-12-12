@@ -20,6 +20,97 @@ export type HealthResponse = {
   timestamp: string;
 };
 
+export type OpsDependencyCheck = {
+  status: HealthCheckState;
+  latencyMs: number;
+};
+
+/** Read-only comparison of on-disk Prisma migrations with `_prisma_migrations`. */
+export type OpsMigrationState =
+  | 'upToDate'
+  | 'pending'
+  | 'rolledBack'
+  | 'failed'
+  | 'inconsistent'
+  | 'databaseUnavailable'
+  | 'unavailable';
+
+export type OpsStatusResponse = {
+  status: HealthStatus;
+  checks: {
+    postgres: OpsDependencyCheck;
+    redis: OpsDependencyCheck;
+  };
+  migrations: {
+    state: OpsMigrationState;
+    pendingCount: number;
+    failedCount: number;
+    rolledBackCount: number;
+    checksumMismatchCount: number;
+    missingLocalCount: number;
+  };
+  encryptionKeyConfigured: boolean;
+  timestamp: string;
+};
+
+/**
+ * Organization audit actions the API already writes.
+ * Login, registration, and password-reset events are user-scoped and stay off this list.
+ */
+export const ORG_AUDIT_ACTIONS = [
+  'ORG_CREATED',
+  'ORG_UPDATED',
+  'MEMBER_ADDED',
+  'MEMBER_REMOVED',
+  'MEMBER_ROLE_CHANGED',
+  'INVITATION_CREATED',
+  'INVITATION_RESENT',
+  'INVITATION_REVOKED',
+  'INVITATION_ACCEPTED',
+  'INVITATION_EMAIL_SENT',
+  'INVITATION_EMAIL_FAILED',
+  'PROJECT_CREATED',
+  'PROJECT_UPDATED',
+  'POLICY_CREATED',
+  'POLICY_UPDATED',
+  'POLICY_ACTIVATED',
+  'POLICY_DEACTIVATED',
+  'POLICY_SET_DEFAULT',
+  'POLICY_DELETED',
+  'UPSTREAM_CREATED',
+  'UPSTREAM_UPDATED',
+  'UPSTREAM_ACTIVATED',
+  'UPSTREAM_DEACTIVATED',
+  'UPSTREAM_DELETED',
+  'WEBHOOK_CREATED',
+  'WEBHOOK_UPDATED',
+  'WEBHOOK_SECRET_ROTATED',
+  'WEBHOOK_DELETED',
+  'WEBHOOK_TEST_SENT',
+  'API_KEY_CREATED',
+  'API_KEY_UPDATED',
+  'API_KEY_REVOKED',
+  'API_KEY_ROTATED',
+  'RATE_LIMIT_RULE_CREATED',
+  'RATE_LIMIT_RULE_DELETED',
+] as const;
+
+export type OrgAuditAction = (typeof ORG_AUDIT_ACTIONS)[number];
+
+export const ORG_AUDIT_ENTITY_TYPES = [
+  'Organization',
+  'Membership',
+  'OrganizationInvitation',
+  'Project',
+  'RateLimitPolicy',
+  'Upstream',
+  'ProjectWebhook',
+  'ApiKey',
+  'RateLimitRule',
+] as const;
+
+export type OrgAuditEntityType = (typeof ORG_AUDIT_ENTITY_TYPES)[number];
+
 export type MembershipRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'BILLING';
 
 export type ApiErrorEnvelope = {

@@ -20,6 +20,7 @@ import {
 } from '@/features/analytics/use-workspace';
 import { resolveAnalyticsFeedback } from '@/features/analytics/analytics-feedback';
 import type { AnalyticsRangePreset } from '@/features/analytics/api';
+import { membershipRoleLabel } from '@/features/organizations/role-label';
 import { useI18n } from '@/i18n/provider';
 
 const AnalyticsWorkspaceContext = createContext<AnalyticsWorkspaceState | null>(
@@ -65,6 +66,7 @@ type AnalyticsSectionShellProps = {
    * Default true preserves Monitoring & Analytics RBAC.
    */
   requireAnalyticsRole?: boolean;
+  helpArticleId?: string;
   children: ReactNode;
 };
 
@@ -79,6 +81,7 @@ export function AnalyticsSectionShell({
   actions,
   hideRange = false,
   requireAnalyticsRole = true,
+  helpArticleId,
   children,
 }: AnalyticsSectionShellProps) {
   const { t } = useI18n();
@@ -114,7 +117,11 @@ export function AnalyticsSectionShell({
   if (!hydrated || orgsQuery.isLoading) {
     return (
       <div className="rg-page">
-        <PageHeader title={title} description={description} />
+        <PageHeader
+          title={title}
+          description={description}
+          helpArticleId={helpArticleId}
+        />
         <Skeleton className="h-16 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -124,7 +131,11 @@ export function AnalyticsSectionShell({
   if (orgsQuery.isError) {
     return (
       <div className="rg-page">
-        <PageHeader title={title} description={description} />
+        <PageHeader
+          title={title}
+          description={description}
+          helpArticleId={helpArticleId}
+        />
         <EmptyState
           icon={Building2}
           title={t('dashboard.loadOrgsFailed')}
@@ -141,7 +152,11 @@ export function AnalyticsSectionShell({
   if ((orgsQuery.data?.length ?? 0) === 0) {
     return (
       <div className="rg-page">
-        <PageHeader title={title} description={description} />
+        <PageHeader
+          title={title}
+          description={description}
+          helpArticleId={helpArticleId}
+        />
         <EmptyState
           icon={Building2}
           title={t('dashboard.emptyTitle')}
@@ -158,9 +173,14 @@ export function AnalyticsSectionShell({
 
   return (
     <div className="rg-page">
-      <PageHeader title={title} description={description} actions={actions} />
+      <PageHeader
+        title={title}
+        description={description}
+        actions={actions}
+        helpArticleId={helpArticleId}
+      />
 
-      <div className="rg-toolbar">
+      <div className="rg-toolbar rounded-[var(--radius)] border border-border bg-surface p-3">
         <div className="rg-toolbar-field space-y-1">
           <Label htmlFor="analytics-org" className="text-xs text-muted">
             {t('dashboard.organization')}
@@ -229,7 +249,7 @@ export function AnalyticsSectionShell({
         ) : null}
         {selectedOrg?.role ? (
           <Badge variant="outline" className="self-center sm:self-end">
-            {t('dashboard.role')}: {selectedOrg.role}
+            {t('dashboard.role')}: {membershipRoleLabel(selectedOrg.role, t)}
           </Badge>
         ) : null}
       </div>
@@ -314,9 +334,11 @@ export function AnalyticsSectionShell({
       !loading &&
       !schemaMissing &&
       !forbidden &&
-      !error
-        ? children
-        : null}
+      !error ? (
+        <div className="space-y-4 rounded-[var(--radius)] border border-border bg-surface p-4 md:p-5">
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }

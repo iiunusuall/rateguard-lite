@@ -1,27 +1,31 @@
 'use client';
 
-import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
+import { ScrollText } from 'lucide-react';
 import { getOrganization, listAuditLogs } from '@/features/organizations/api';
+import {
+  auditActionLabel,
+  auditActionOptions,
+  auditEntityLabel,
+  auditEntityOptions,
+} from '@/features/organizations/audit-labels';
+import { OrgRouteBreadcrumb } from '@/components/layout/org-route-breadcrumb';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Label } from '@/components/ui/label';
+import { PageHeader } from '@/components/ui/page-header';
+import { Select } from '@/components/ui/select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useI18n } from '@/i18n/provider';
-
-const ACTION_OPTIONS = [
-  'ORG_CREATED',
-  'ORG_UPDATED',
-  'MEMBER_ADDED',
-  'MEMBER_REMOVED',
-  'MEMBER_ROLE_CHANGED',
-  'INVITATION_CREATED',
-  'INVITATION_REVOKED',
-  'INVITATION_ACCEPTED',
-  'INVITATION_RESENT',
-  'INVITATION_EMAIL_SENT',
-  'INVITATION_EMAIL_FAILED',
-];
 
 export default function OrganizationAuditPage() {
   const params = useParams<{ orgId: string }>();
@@ -30,6 +34,8 @@ export default function OrganizationAuditPage() {
   const [page, setPage] = useState(1);
   const [action, setAction] = useState('');
   const [entityType, setEntityType] = useState('');
+  const actionOptions = useMemo(() => auditActionOptions(t), [t]);
+  const entityOptions = useMemo(() => auditEntityOptions(t), [t]);
 
   const orgQuery = useQuery({
     queryKey: ['organization', orgId],
@@ -48,11 +54,6 @@ export default function OrganizationAuditPage() {
     enabled: Boolean(orgQuery.data),
   });
 
-  const entityOptions = useMemo(
-    () => ['Organization', 'Membership', 'OrganizationInvitation', 'ApiKey', 'Upstream', 'RateLimitPolicy'],
-    [],
-  );
-
   if (orgQuery.isLoading) {
     return <p className="text-muted">{t('organization.loading')}</p>;
   }
@@ -66,118 +67,138 @@ export default function OrganizationAuditPage() {
     return <p className="text-danger">{t('organization.unavailable')}</p>;
   }
 
+  const items = auditQuery.data?.items ?? [];
+  const showEmpty =
+    auditQuery.isSuccess && items.length === 0 && !auditQuery.isFetching;
+
   return (
     <div className="rg-page">
-      <div>
-        <p className="text-sm text-muted">
-          <Link href={`/organizations/${orgId}`} className="hover:underline">
-            {t('audit.backToOrg')}
-          </Link>
-        </p>
-        <h1 className="rg-page-title mt-1">{t('audit.title')}</h1>
-        <p className="rg-page-subtitle">
-          {orgQuery.data.name} — {t('audit.subtitle')}
-        </p>
-      </div>
+      <PageHeader
+        title={t('audit.title')}
+        description={`${orgQuery.data.name} — ${t('audit.subtitle')}`}
+        helpArticleId="feat-audit"
+        breadcrumb={
+          <OrgRouteBreadcrumb
+            orgId={orgId}
+            orgName={orgQuery.data.name}
+            section={t('audit.title')}
+          />
+        }
+      />
 
-      <div className="flex flex-wrap gap-3">
-        <label className="text-sm text-muted">
-          <span className="mb-1 block">{t('audit.filterAction')}</span>
-          <select
-            className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-            value={action}
-            onChange={(e) => {
-              setAction(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">{t('audit.allActions')}</option>
-            {ACTION_OPTIONS.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm text-muted">
-          <span className="mb-1 block">{t('audit.filterEntity')}</span>
-          <select
-            className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-            value={entityType}
-            onChange={(e) => {
-              setEntityType(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">{t('audit.allEntities')}</option>
-            {entityOptions.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <div className="rounded-xl border border-border bg-surface">
+        <div className="sticky top-0 z-10 rounded-t-xl border-b border-border bg-surface/95 px-4 py-3 backdrop-blur-sm">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor="audit-action" className="text-xs">
+                {t('audit.filterAction')}
+              </Label>
+              <Select
+                id="audit-action"
+                className="h-9 w-full text-sm"
+                value={action}
+                onChange={(e) => {
+                  setAction(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">{t('audit.allActions')}</option>
+                {actionOptions.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor="audit-entity" className="text-xs">
+                {t('audit.filterEntity')}
+              </Label>
+              <Select
+                id="audit-entity"
+                className="h-9 w-full text-sm"
+                value={entityType}
+                onChange={(e) => {
+                  setEntityType(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">{t('audit.allEntities')}</option>
+                {entityOptions.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+        </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('audit.title')}</CardTitle>
-        </CardHeader>
-        <CardContent>
+        <div className="p-4">
           {auditQuery.isLoading ? (
-            <p className="text-muted">{t('audit.loading')}</p>
+            <p className="text-sm text-muted">{t('audit.loading')}</p>
           ) : null}
           {auditQuery.isError ? (
-            <p className="text-danger">{t('audit.loadFailed')}</p>
+            <p className="text-sm text-danger">{t('audit.loadFailed')}</p>
           ) : null}
-          {(auditQuery.data?.items.length ?? 0) === 0 && !auditQuery.isLoading ? (
-            <p className="text-sm text-muted">{t('audit.empty')}</p>
+          {showEmpty ? (
+            <EmptyState icon={ScrollText} title={t('audit.empty')} />
           ) : null}
 
-          {(auditQuery.data?.items.length ?? 0) > 0 ? (
+          {items.length > 0 ? (
             <div className="overflow-x-auto">
-              <table className="min-w-full text-start text-sm">
-                <thead className="border-b border-border text-muted">
-                  <tr>
-                    <th className="px-2 py-2 font-medium">{t('audit.time')}</th>
-                    <th className="px-2 py-2 font-medium">{t('audit.actor')}</th>
-                    <th className="px-2 py-2 font-medium">{t('audit.action')}</th>
-                    <th className="px-2 py-2 font-medium">{t('audit.entity')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {auditQuery.data?.items.map((item) => (
-                    <tr key={item.id} className="border-b border-border/70">
-                      <td className="whitespace-nowrap px-2 py-2">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="h-9 text-xs">
+                      {t('audit.time')}
+                    </TableHead>
+                    <TableHead className="h-9 text-xs">
+                      {t('audit.actor')}
+                    </TableHead>
+                    <TableHead className="h-9 text-xs">
+                      {t('audit.action')}
+                    </TableHead>
+                    <TableHead className="h-9 text-xs">
+                      {t('audit.entity')}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {items.map((item) => (
+                    <TableRow key={item.id} className="text-sm">
+                      <TableCell className="whitespace-nowrap py-2 text-xs text-muted">
                         {formatDate(item.createdAt)}
-                      </td>
-                      <td className="px-2 py-2">
+                      </TableCell>
+                      <TableCell className="py-2 text-xs">
                         {item.actor ? (
                           <span className="ltr-isolate">{item.actor.email}</span>
                         ) : (
                           t('audit.system')
                         )}
-                      </td>
-                      <td className="px-2 py-2 font-mono text-xs ltr-isolate">
-                        {item.action}
-                      </td>
-                      <td className="px-2 py-2">
-                        {item.entityType ?? '—'}
+                      </TableCell>
+                      <TableCell className="max-w-[16rem] whitespace-normal break-words py-2 text-xs">
+                        {auditActionLabel(item.action, t)}
+                      </TableCell>
+                      <TableCell className="max-w-[16rem] whitespace-normal break-words py-2 text-xs">
+                        {item.entityType
+                          ? auditEntityLabel(item.entityType, t)
+                          : '—'}
                         {item.entityId ? (
-                          <span className="ms-1 font-mono text-xs text-muted ltr-isolate">
+                          <span className="ms-1 font-mono text-[11px] text-muted ltr-isolate">
                             {item.entityId.slice(0, 8)}…
                           </span>
                         ) : null}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           ) : null}
 
           {auditQuery.data ? (
-            <div className="mt-4 flex items-center justify-between gap-3">
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-3">
               <Button
                 size="sm"
                 variant="secondary"
@@ -186,7 +207,7 @@ export default function OrganizationAuditPage() {
               >
                 {t('audit.previous')}
               </Button>
-              <p className="text-sm text-muted">
+              <p className="text-xs text-muted">
                 {t('audit.page', { page })}
               </p>
               <Button
@@ -201,8 +222,8 @@ export default function OrganizationAuditPage() {
               </Button>
             </div>
           ) : null}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

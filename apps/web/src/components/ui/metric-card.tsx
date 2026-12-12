@@ -51,7 +51,7 @@ export function MetricCard({
       </div>
       <p
         className={cn(
-          'mt-2 text-2xl font-semibold tabular-nums tracking-tight',
+          'mt-2 font-mono text-2xl font-semibold tabular-nums tracking-tight',
           toneClass[tone],
         )}
       >

@@ -9,7 +9,10 @@ import {
   listMembers,
 } from '@/features/organizations/api';
 import { createProject, listProjects } from '@/features/projects/api';
+import { membershipRoleLabel } from '@/features/organizations/role-label';
+import { OrgRouteBreadcrumb } from '@/components/layout/org-route-breadcrumb';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
 import { Input } from '@/components/ui/input';
 import {
   Card,
@@ -74,20 +77,15 @@ export default function OrganizationDetailPage() {
   const org = orgQuery.data;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-sm text-muted">
-          <Link href="/organizations" className="hover:underline">
-            {t('nav.organizations')}
-          </Link>
-        </p>
-        <h1 className="mt-1 text-3xl font-semibold text-foreground">{org.name}</h1>
-        <p className="text-muted">
-          <span className="ltr-isolate">{org.slug}</span>
-          {' · '}
-          {t('organization.yourRole')} {org.role}
-        </p>
-      </div>
+    <div className="rg-page space-y-6">
+      <PageHeader
+        title={org.name}
+        description={`${org.slug} · ${t('organization.yourRole')} ${membershipRoleLabel(org.role, t)}`}
+        helpArticleId="feat-orgs"
+        breadcrumb={
+          <OrgRouteBreadcrumb orgId={orgId} orgName={org.name} />
+        }
+      />
 
       {error ? <p className="text-sm text-danger">{error}</p> : null}
 
@@ -198,7 +196,9 @@ export default function OrganizationDetailPage() {
                   <span className="ltr-isolate">{member.email}</span>
                   {member.name ? ` · ${member.name}` : ''}
                 </span>
-                <span className="text-muted">{member.role}</span>
+                <span className="text-muted">
+                  {membershipRoleLabel(member.role, t)}
+                </span>
               </div>
             ))}
           </div>

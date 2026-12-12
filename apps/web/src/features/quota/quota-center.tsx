@@ -224,6 +224,15 @@ export function QuotaCenter({
 
   return (
     <div className="space-y-4">
+      <div
+        className="rounded-[var(--radius-sm)] border border-border bg-surface-muted px-3 py-2 text-xs text-muted"
+        role="note"
+      >
+        <p className="font-medium text-foreground">
+          {t('quotaAnalytics.rejectionNoteLabel')}
+        </p>
+        <p className="mt-0.5">{t('quotaAnalytics.rejectionNoteHint')}</p>
+      </div>
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
           <p className="text-xs text-muted">

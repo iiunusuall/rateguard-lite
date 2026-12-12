@@ -80,6 +80,7 @@ function EndpointsContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.endpoints')}
       description={t('analyticsNav.endpointsDescription')}
+      helpArticleId="feat-analytics"
       loading={
         (statusQuery.isLoading || endpointsQuery.isLoading) &&
         !endpointsQuery.data

@@ -80,6 +80,7 @@ function PerformanceContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.performance')}
       description={t('analyticsNav.performanceDescription')}
+      helpArticleId="feat-analytics"
       loading={
         latencyQuery.isLoading ||
         trendQuery.isLoading ||

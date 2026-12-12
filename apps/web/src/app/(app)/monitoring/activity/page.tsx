@@ -8,23 +8,10 @@ import {
   useAnalyticsSectionContext,
 } from '@/features/analytics/analytics-section-shell';
 import { fetchActivity } from '@/features/analytics/api';
-import {
-  formatActivityApiKeyLabel,
-  formatActivityUpstreamLabel,
-} from '@/features/analytics/activity-display';
+import { ActivityEventList } from '@/features/analytics/activity-event-list';
 import { keepActivityPlaceholder } from '@/features/analytics/activity-placeholder';
-import { categoryLabel } from '@/features/analytics/labels';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError } from '@/lib/api';
 import { useI18n } from '@/i18n/provider';
@@ -71,6 +58,7 @@ function ActivityCenterContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.activity')}
       description={t('analyticsNav.activityDescription')}
+      helpArticleId="feat-analytics"
       loading={initialLoading}
       schemaMissing={schemaMissing}
       forbidden={forbidden}
@@ -94,66 +82,12 @@ function ActivityCenterContent() {
 
           {!showEmpty && items.length > 0 ? (
             <>
-              <Table className="min-w-[48rem] sm:min-w-[56rem]">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('monitoring.time')}</TableHead>
-                    <TableHead>{t('monitoring.method')}</TableHead>
-                    <TableHead>{t('monitoring.path')}</TableHead>
-                    <TableHead>{t('monitoring.status')}</TableHead>
-                    <TableHead>{t('monitoring.category')}</TableHead>
-                    <TableHead>{t('monitoring.latency')}</TableHead>
-                    <TableHead>{t('monitoring.key')}</TableHead>
-                    <TableHead>{t('monitoring.upstream')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell className="whitespace-nowrap">
-                        {formatDate(item.createdAt)}
-                      </TableCell>
-                      <TableCell>
-                        <span className="ltr-isolate font-medium">
-                          {item.method}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="ltr-isolate break-all">{item.path}</span>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            item.statusCode >= 500
-                              ? 'danger'
-                              : item.statusCode >= 400
-                                ? 'warning'
-                                : 'success'
-                          }
-                        >
-                          {item.statusCode}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>{categoryLabel(item.category, t)}</TableCell>
-                      <TableCell>
-                        {item.latencyMs == null
-                          ? '—'
-                          : `${formatNumber(item.latencyMs)} ${t('monitoring.ms')}`}
-                      </TableCell>
-                      <TableCell>
-                        <span className="ltr-isolate break-all">
-                          {formatActivityApiKeyLabel(item.apiKey)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="ltr-isolate break-all">
-                          {formatActivityUpstreamLabel(item)}
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ActivityEventList
+                items={items}
+                t={t}
+                formatDate={formatDate}
+                formatNumber={formatNumber}
+              />
 
               <div className="mt-4 flex items-center justify-between gap-3">
                 <Button

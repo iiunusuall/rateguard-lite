@@ -120,6 +120,7 @@ function TrafficOverviewContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.traffic')}
       description={t('analyticsNav.trafficDescription')}
+      helpArticleId="feat-analytics"
       loading={overviewQuery.isLoading || timeseriesQuery.isLoading}
       schemaMissing={schemaMissing}
       forbidden={forbidden}

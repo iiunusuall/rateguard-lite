@@ -63,7 +63,7 @@ export default function ForgotPasswordPage() {
           {error ? <p className="text-sm text-danger">{error}</p> : null}
           {message ? <p className="text-sm text-primary">{message}</p> : null}
           {devToken ? (
-            <div className="rounded-md border border-warning/40 bg-warning-soft p-3 text-xs text-amber-950">
+            <div className="rounded-md border border-warning/40 bg-warning-soft p-3 text-xs text-warning">
               <p className="font-medium">{t('auth.devResetToken')}</p>
               <p className="mt-1 break-all font-mono ltr-isolate">{devToken}</p>
               <Link

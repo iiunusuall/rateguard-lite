@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { OrgRouteBreadcrumb } from '@/components/layout/org-route-breadcrumb';
 import { getProject } from '@/features/projects/api';
 import {
   createApiKey,
@@ -12,9 +13,13 @@ import {
   rotateApiKey,
 } from '@/features/api-keys/api';
 import { apiKeyUsageHref } from '@/features/quota/map-key-usage';
+import { listUpstreams } from '@/features/upstreams/api';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PageHeader } from '@/components/ui/page-header';
 import {
   Card,
   CardContent,
@@ -34,7 +39,14 @@ export default function ProjectApiKeysPage() {
   const [name, setName] = useState('');
   const [rpm, setRpm] = useState('60');
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [rawKeyNotice, setRawKeyNotice] = useState<string | null>(null);
+  const [keyAction, setKeyAction] = useState<{
+    kind: 'rotate' | 'revoke';
+    id: string;
+    name: string;
+  } | null>(null);
+  const keyActionLock = useRef(false);
 
   const projectQuery = useQuery({
     queryKey: ['project', orgId, projectId],
@@ -44,6 +56,11 @@ export default function ProjectApiKeysPage() {
   const keysQuery = useQuery({
     queryKey: ['api-keys', orgId, projectId],
     queryFn: () => listApiKeys(orgId, projectId),
+  });
+
+  const upstreamsQuery = useQuery({
+    queryKey: ['upstreams', orgId, projectId],
+    queryFn: () => listUpstreams(orgId, projectId),
   });
 
   const createMutation = useMutation({
@@ -67,21 +84,51 @@ export default function ProjectApiKeysPage() {
   const revokeMutation = useMutation({
     mutationFn: (id: string) => revokeApiKey(orgId, projectId, id),
     onSuccess: async () => {
+      setKeyAction(null);
+      setActionError(null);
       await queryClient.invalidateQueries({
         queryKey: ['api-keys', orgId, projectId],
       });
+    },
+    onError: (err) =>
+      setActionError(
+        err instanceof ApiError ? err.message : t('common.failed'),
+      ),
+    onSettled: () => {
+      keyActionLock.current = false;
     },
   });
 
   const rotateMutation = useMutation({
     mutationFn: (id: string) => rotateApiKey(orgId, projectId, id),
     onSuccess: async (data) => {
+      setKeyAction(null);
+      setActionError(null);
       setRawKeyNotice(data.rawKey);
       await queryClient.invalidateQueries({
         queryKey: ['api-keys', orgId, projectId],
       });
     },
+    onError: (err) =>
+      setActionError(
+        err instanceof ApiError ? err.message : t('common.failed'),
+      ),
+    onSettled: () => {
+      keyActionLock.current = false;
+    },
   });
+
+  const keyActionPending = rotateMutation.isPending || revokeMutation.isPending;
+
+  function confirmKeyAction() {
+    if (!keyAction || keyActionPending || keyActionLock.current) return;
+    keyActionLock.current = true;
+    if (keyAction.kind === 'rotate') {
+      rotateMutation.mutate(keyAction.id);
+      return;
+    }
+    revokeMutation.mutate(keyAction.id);
+  }
 
   function onCreate(e: FormEvent) {
     e.preventDefault();
@@ -97,20 +144,44 @@ export default function ProjectApiKeysPage() {
   }
 
   const project = projectQuery.data;
+  const activeKeys = (keysQuery.data ?? []).filter(
+    (key) => key.status === 'ACTIVE',
+  ).length;
+  const activeUpstreams = (upstreamsQuery.data ?? []).filter(
+    (upstream) => upstream.status === 'ACTIVE',
+  ).length;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-sm text-muted">
-          <Link href={`/organizations/${orgId}`} className="hover:underline">
-            {t('project.organization')}
-          </Link>
-        </p>
-        <h1 className="mt-1 text-3xl font-semibold text-foreground">
-          {project.name}
-        </h1>
-        <p className="text-muted">{t('project.apiKeysSubtitle')}</p>
-        <div className="mt-3 flex flex-wrap gap-2">
+    <div className="rg-page space-y-6">
+      <PageHeader
+        title={project.name}
+        description={t('project.apiKeysSubtitle')}
+        helpArticleId="feat-api-keys"
+        breadcrumb={
+          <OrgRouteBreadcrumb
+            orgId={orgId}
+            project={{ id: projectId, name: project.name }}
+          />
+        }
+      />
+      <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="ltr-isolate">
+            {t('dashboard.activeKeys')}:{' '}
+            {keysQuery.isLoading
+              ? '…'
+              : keysQuery.isError
+                ? '—'
+                : formatNumber(activeKeys)}
+          </Badge>
+          <Badge variant="outline" className="ltr-isolate">
+            {t('dashboard.activeUpstreams')}:{' '}
+            {upstreamsQuery.isLoading
+              ? '…'
+              : upstreamsQuery.isError
+                ? '—'
+                : formatNumber(activeUpstreams)}
+          </Badge>
+          <span className="hidden h-4 w-px bg-border sm:inline" aria-hidden />
           <Link href={`/organizations/${orgId}/projects/${projectId}/monitoring`}>
             <Button size="sm" variant="secondary">
               {t('project.manageMonitoring')}
@@ -131,11 +202,10 @@ export default function ProjectApiKeysPage() {
               {t('project.manageWebhooks')}
             </Button>
           </Link>
-        </div>
       </div>
 
       {rawKeyNotice ? (
-        <div className="rounded-lg border border-warning/40 bg-warning-soft p-4 text-sm text-amber-950">
+        <div className="rounded-lg border border-warning/40 bg-warning-soft p-4 text-sm text-warning">
           <p className="font-medium">{t('project.rawKeyNotice')}</p>
           <p className="mt-2 break-all font-mono text-xs ltr-isolate">
             {rawKeyNotice}
@@ -233,20 +303,30 @@ export default function ProjectApiKeysPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={
-                    key.status === 'REVOKED' || rotateMutation.isPending
-                  }
-                  onClick={() => rotateMutation.mutate(key.id)}
+                  disabled={key.status === 'REVOKED' || keyActionPending}
+                  onClick={() => {
+                    setActionError(null);
+                    setKeyAction({
+                      kind: 'rotate',
+                      id: key.id,
+                      name: key.name,
+                    });
+                  }}
                 >
                   {t('project.rotate')}
                 </Button>
                 <Button
                   size="sm"
                   variant="danger"
-                  disabled={
-                    key.status === 'REVOKED' || revokeMutation.isPending
-                  }
-                  onClick={() => revokeMutation.mutate(key.id)}
+                  disabled={key.status === 'REVOKED' || keyActionPending}
+                  onClick={() => {
+                    setActionError(null);
+                    setKeyAction({
+                      kind: 'revoke',
+                      id: key.id,
+                      name: key.name,
+                    });
+                  }}
                 >
                   {t('project.revoke')}
                 </Button>
@@ -255,6 +335,66 @@ export default function ProjectApiKeysPage() {
           </div>
         ))}
       </div>
+
+      <Dialog
+        open={keyAction !== null}
+        onOpenChange={(open) => {
+          if (!open && keyActionPending) return;
+          if (!open) {
+            setKeyAction(null);
+            setActionError(null);
+          }
+        }}
+        title={
+          keyAction?.kind === 'rotate'
+            ? t('project.confirmRotateTitle')
+            : t('project.confirmRevokeTitle')
+        }
+        description={
+          keyAction
+            ? t(
+                keyAction.kind === 'rotate'
+                  ? 'project.confirmRotate'
+                  : 'project.confirmRevoke',
+                { name: keyAction.name },
+              )
+            : undefined
+        }
+        closeLabel={t('common.close')}
+        backdropLabel={t('common.closeDialog')}
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={keyActionPending}
+              onClick={() => {
+                if (keyActionPending) return;
+                setKeyAction(null);
+                setActionError(null);
+              }}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={keyActionPending || !keyAction}
+              onClick={confirmKeyAction}
+            >
+              {keyActionPending
+                ? keyAction?.kind === 'rotate'
+                  ? t('project.rotating')
+                  : t('project.revoking')
+                : t('common.confirm')}
+            </Button>
+          </>
+        }
+      >
+        {actionError ? (
+          <p className="text-sm text-danger">{actionError}</p>
+        ) : null}
+      </Dialog>
     </div>
   );
 }

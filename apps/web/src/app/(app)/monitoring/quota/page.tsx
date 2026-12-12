@@ -30,6 +30,7 @@ function QuotaContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.quota')}
       description={t('analyticsNav.quotaDescription')}
+      helpArticleId="feat-quota"
     >
       <QuotaCenter
         orgId={orgId}

@@ -22,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { listOrganizations } from '@/features/organizations/api';
+import { membershipRoleLabel } from '@/features/organizations/role-label';
 import { listProjects } from '@/features/projects/api';
 import { listApiKeys } from '@/features/api-keys/api';
 import { listUpstreams } from '@/features/upstreams/api';
@@ -368,7 +369,7 @@ export default function DashboardPage() {
       </div>
       {selectedOrg?.role ? (
         <Badge variant="outline" className="self-center sm:self-end">
-          {t('dashboard.role')}: {selectedOrg.role}
+          {t('dashboard.role')}: {membershipRoleLabel(selectedOrg.role, t)}
         </Badge>
       ) : null}
     </div>
@@ -380,6 +381,7 @@ export default function DashboardPage() {
         <PageHeader
           title={t('dashboard.title')}
           description={t('dashboard.subtitle')}
+          helpArticleId="platform-overview"
         />
         <DashboardSkeleton />
       </div>
@@ -392,6 +394,7 @@ export default function DashboardPage() {
         <PageHeader
           title={t('dashboard.title')}
           description={t('dashboard.subtitle')}
+          helpArticleId="platform-overview"
         />
         <EmptyState
           icon={Building2}
@@ -412,6 +415,7 @@ export default function DashboardPage() {
         <PageHeader
           title={t('dashboard.title')}
           description={t('dashboard.subtitle')}
+          helpArticleId="platform-overview"
         />
         <EmptyState
           icon={Building2}
@@ -432,6 +436,7 @@ export default function DashboardPage() {
       <PageHeader
         title={t('dashboard.title')}
         description={t('dashboard.subtitle')}
+        helpArticleId="platform-overview"
         actions={
           <>
             {contextReady ? (
@@ -454,26 +459,40 @@ export default function DashboardPage() {
         }
       />
 
-      {contextToolbar}
-      <PlatformHealthStrip />
-      <GettingStartedPanel
-        role={selectedOrg?.role}
-        orgId={orgId}
-        projectId={projectId}
-        organizationCount={orgsQuery.data?.length ?? 0}
-        projectCount={projectsQuery.data?.length ?? 0}
-        upstreamCount={upstreamsQuery.data?.length ?? 0}
-        bearerConfigured={(upstreamsQuery.data ?? []).some(
-          (upstream) => upstream.authConfigured,
-        )}
-        apiKeyCount={keysQuery.data?.length ?? 0}
-        hasTraffic={hasActivity}
-        upstreamSlug={
-          upstreamsQuery.data?.find((upstream) => upstream.status === 'ACTIVE')
-            ?.slug ?? 'your-upstream'
-        }
-      />
+      <section className="space-y-3" aria-label={t('nav.workspace')}>
+        {contextToolbar}
+        <PlatformHealthStrip />
+      </section>
 
+      <section className="space-y-3" aria-label={t('gettingStarted.title')}>
+        <GettingStartedPanel
+          role={selectedOrg?.role}
+          orgId={orgId}
+          projectId={projectId}
+          organizationCount={orgsQuery.data?.length ?? 0}
+          projectCount={projectsQuery.data?.length ?? 0}
+          upstreamCount={upstreamsQuery.data?.length ?? 0}
+          bearerConfigured={(upstreamsQuery.data ?? []).some(
+            (upstream) => upstream.authConfigured,
+          )}
+          apiKeyCount={keysQuery.data?.length ?? 0}
+          hasTraffic={hasActivity}
+          upstreamSlug={
+            upstreamsQuery.data?.find((upstream) => upstream.status === 'ACTIVE')
+              ?.slug ?? 'your-upstream'
+          }
+        />
+        <div className="flex justify-end">
+          <Link
+            href="/learn/getting-started"
+            className="text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]"
+          >
+            {t('help.continueLearning')} →
+          </Link>
+        </div>
+      </section>
+
+      <section className="space-y-3">
       {!projectsQuery.isLoading &&
       (projectsQuery.data?.length ?? 0) === 0 &&
       orgId ? (
@@ -782,6 +801,7 @@ export default function DashboardPage() {
           />
         </div>
       ) : null}
+      </section>
     </div>
   );
 }

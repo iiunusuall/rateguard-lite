@@ -13,9 +13,14 @@ export default function HomePage() {
     <main className="rg-auth-shell relative min-h-screen">
       <div className="relative mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-8 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary/70 ltr-isolate">
-            {RATEGUARD_SERVICE_NAME}
-          </p>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-primary ltr-isolate">
+              {RATEGUARD_SERVICE_NAME}
+            </p>
+            <p className="mt-1 text-sm font-medium text-sidebar-brand">
+              {t('brand.name')}
+            </p>
+          </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ThemeSwitcher compact />
             <LanguageSwitcher compact />
@@ -44,6 +49,12 @@ export default function HomePage() {
               className="inline-flex h-11 items-center rounded-lg border border-border-strong bg-surface px-5 text-sm font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]"
             >
               {t('home.signIn')}
+            </Link>
+            <Link
+              href="/learn"
+              className="inline-flex h-11 items-center rounded-lg border border-border bg-transparent px-5 text-sm font-medium text-muted transition-colors hover:border-border-strong hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ring)]"
+            >
+              {t('home.heroCtaSecondary')}
             </Link>
           </div>
         </div>

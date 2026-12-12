@@ -15,7 +15,7 @@
 
 ## Product overview
 
-RateGuard Lite sits in front of your APIs. Clients send requests with an API key; the gateway validates the key, enforces Redis-backed rate-limit policy, and proxies traffic to your upstream services. Operators manage organizations, projects, keys, policies, upstreams, webhooks, and analytics from a Graphite × Electric Violet dashboard with Light / Dark / System themes and English (LTR) + Persian (RTL).
+RateGuard Lite sits in front of your APIs. Clients send requests with an API key; the gateway validates the key, enforces Redis-backed rate-limit policy, and proxies traffic to your upstream services. Operators manage organizations, projects, keys, policies, upstreams, webhooks, and analytics from an Ink & Signal dashboard with Light / Dark / System themes and English (LTR) + Persian (RTL).
 
 ### How a request flows
 

@@ -57,6 +57,7 @@ export default function MonitoringHubPage() {
       <PageHeader
         title={t('monitoring.title')}
         description={t('monitoring.subtitle')}
+        helpArticleId="feat-analytics"
       />
 
       <Card>

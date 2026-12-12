@@ -7,6 +7,8 @@ import {
   createOrganization,
   listOrganizations,
 } from '@/features/organizations/api';
+import { membershipRoleLabel } from '@/features/organizations/role-label';
+import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -54,11 +56,12 @@ export default function OrganizationsPage() {
   }
 
   return (
-    <div className="rg-page">
-      <div>
-        <h1 className="rg-page-title">{t('organizations.title')}</h1>
-        <p className="rg-page-subtitle">{t('organizations.subtitle')}</p>
-      </div>
+    <div className="rg-page space-y-6">
+      <PageHeader
+        title={t('organizations.title')}
+        description={t('organizations.subtitle')}
+        helpArticleId="feat-orgs"
+      />
 
       <Card>
         <CardHeader>
@@ -100,35 +103,40 @@ export default function OrganizationsPage() {
         </CardContent>
       </Card>
 
-      {orgsQuery.isLoading ? (
-        <p className="text-muted">{t('organizations.loading')}</p>
-      ) : null}
-      {orgsQuery.isError ? (
-        <p className="text-danger">{t('organizations.loadFailed')}</p>
-      ) : null}
-
-      <div className="space-y-3">
-        {orgsQuery.data?.map((org) => (
-          <div
-            key={org.id}
-            className="flex items-center justify-between rounded-lg border border-border bg-surface/80 px-4 py-3"
-          >
-            <div>
-              <p className="font-medium text-foreground">{org.name}</p>
-              <p className="text-sm text-muted">
-                <span className="ltr-isolate">{org.slug}</span>
-                {' · '}
-                {t('common.role')} {org.role}
-              </p>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('organizations.listTitle')}</CardTitle>
+          <CardDescription>{t('organizations.subtitle')}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {orgsQuery.isLoading ? (
+            <p className="text-muted">{t('organizations.loading')}</p>
+          ) : null}
+          {orgsQuery.isError ? (
+            <p className="text-danger">{t('organizations.loadFailed')}</p>
+          ) : null}
+          {orgsQuery.data?.map((org) => (
+            <div
+              key={org.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface/80 px-4 py-3"
+            >
+              <div className="min-w-0">
+                <p className="font-medium text-foreground">{org.name}</p>
+                <p className="text-sm text-muted">
+                  <span className="ltr-isolate">{org.slug}</span>
+                  {' · '}
+                  {t('common.role')} {membershipRoleLabel(org.role, t)}
+                </p>
+              </div>
+              <Link href={`/organizations/${org.id}`}>
+                <Button variant="secondary" size="sm">
+                  {t('organizations.manage')}
+                </Button>
+              </Link>
             </div>
-            <Link href={`/organizations/${org.id}`}>
-              <Button variant="secondary" size="sm">
-                {t('organizations.manage')}
-              </Button>
-            </Link>
-          </div>
-        ))}
-      </div>
+          ))}
+        </CardContent>
+      </Card>
     </div>
   );
 }

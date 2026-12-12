@@ -43,6 +43,7 @@ function UpstreamsContent() {
     <AnalyticsSectionShell
       title={t('analyticsNav.upstreams')}
       description={t('analyticsNav.upstreamsDescription')}
+      helpArticleId="feat-upstreams"
       loading={upstreamsQuery.isLoading}
       schemaMissing={schemaMissing}
       forbidden={forbidden}

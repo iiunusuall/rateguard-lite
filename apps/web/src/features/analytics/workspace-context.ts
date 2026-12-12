@@ -2,6 +2,8 @@ import type { AnalyticsRangePreset } from '@/features/analytics/api';
 
 export const WORKSPACE_CONTEXT_KEY = 'rg.workspace.context';
 
+export const WORKSPACE_CONTEXT_CHANGE_EVENT = 'rg.workspace.context.change';
+
 export type WorkspaceContext = {
   orgId?: string;
   projectId?: string;
@@ -38,6 +40,7 @@ export function writeWorkspaceContext(context: WorkspaceContext) {
   window.localStorage.setItem(WORKSPACE_CONTEXT_KEY, JSON.stringify(context));
   // Keep legacy dashboard key in sync for existing sessions.
   window.localStorage.setItem('rg.dashboard.context', JSON.stringify(context));
+  window.dispatchEvent(new CustomEvent(WORKSPACE_CONTEXT_CHANGE_EVENT));
 }
 
 export const ANALYTICS_SECTIONS = [
