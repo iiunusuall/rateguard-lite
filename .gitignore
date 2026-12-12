@@ -46,6 +46,8 @@ Thumbs.db
 
 # Database dumps / backups (never commit live data)
 *.dump
+*.dump.sha256
+*.dump.partial-*
 *.sql.gz
 *.pgsql
 *.bak
