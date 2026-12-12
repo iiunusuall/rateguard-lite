@@ -8,7 +8,7 @@
 
 ## Web cannot call API (CORS / network)
 
-- `CORS_ORIGIN` must match the browser origin (default web: `http://localhost:3001`)
+- `CORS_ORIGIN` must match the browser origin (default web: `http://localhost:3001`). In development and test, `localhost` and `127.0.0.1` on that same port are both accepted. Production allowlists stay exact.
 - `NEXT_PUBLIC_API_URL` must point at the reachable API
 
 ## Analytics returns 503

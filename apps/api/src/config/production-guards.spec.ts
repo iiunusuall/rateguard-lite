@@ -50,6 +50,18 @@ describe('production-guards', () => {
     ).toEqual(['http://localhost:3001', 'https://app.example.com']);
   });
 
+  it('accepts localhost and 127.0.0.1 for the same port outside production', () => {
+    expect(
+      resolveCorsOriginOption('http://localhost:3001', 'development'),
+    ).toEqual(['http://localhost:3001', 'http://127.0.0.1:3001']);
+  });
+
+  it('does not add loopback aliases in production', () => {
+    expect(
+      resolveCorsOriginOption('http://localhost:3001', 'production'),
+    ).toBe('http://localhost:3001');
+  });
+
   it('validateEnv fails startup for unsafe production CORS', () => {
     expect(() =>
       validateEnv({

@@ -497,13 +497,50 @@ export function assertSafeGatewayLoopbackConfiguration(
   }
 }
 
-export function resolveCorsOriginOption(corsOrigin: string): string | string[] {
+export function resolveCorsOriginOption(
+  corsOrigin: string,
+  nodeEnv?: string,
+): string | string[] {
   const trimmed = corsOrigin.trim();
-  if (trimmed.includes(',')) {
-    return trimmed
-      .split(',')
-      .map((part) => part.trim())
-      .filter(Boolean);
+  const origins = trimmed.includes(',')
+    ? trimmed
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)
+    : trimmed
+      ? [trimmed]
+      : [];
+  const resolved =
+    nodeEnv === 'development' || nodeEnv === 'test'
+      ? withDevLoopbackAliases(origins)
+      : origins;
+  if (resolved.length === 1) return resolved[0];
+  return resolved;
+}
+
+/**
+ * In local/test only, treat http(s)://localhost and http(s)://127.0.0.1 on the
+ * same port as the same browser origin. Production allowlists stay exact.
+ */
+function withDevLoopbackAliases(origins: string[]): string[] {
+  const set = new Set(origins);
+  for (const origin of origins) {
+    let url: URL;
+    try {
+      url = new URL(origin);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+    const alt =
+      url.hostname === 'localhost'
+        ? '127.0.0.1'
+        : url.hostname === '127.0.0.1'
+          ? 'localhost'
+          : null;
+    if (!alt) continue;
+    const port = url.port ? `:${url.port}` : '';
+    set.add(`${url.protocol}//${alt}${port}`);
   }
-  return trimmed;
+  return [...set];
 }

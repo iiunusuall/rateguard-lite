@@ -69,7 +69,7 @@ async function bootstrap() {
 
   // Never use origin:true / * with credentials. Explicit allowlist only.
   app.enableCors({
-    origin: resolveCorsOriginOption(corsOrigin),
+    origin: resolveCorsOriginOption(corsOrigin, nodeEnv),
     credentials: true,
   });
 
