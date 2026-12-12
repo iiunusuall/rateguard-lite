@@ -15,7 +15,9 @@ describe('AnalyticsService', () => {
   it('parses preset and custom ranges', () => {
     const service = new AnalyticsService({} as PrismaService);
     const day = service.parseRange({ range: '24h' });
-    expect(day.to.getTime() - day.from.getTime()).toBeGreaterThan(23 * 3600 * 1000);
+    expect(day.to.getTime() - day.from.getTime()).toBeGreaterThan(
+      23 * 3600 * 1000,
+    );
 
     const custom = service.parseRange({
       from: '2026-01-01T00:00:00.000Z',
@@ -86,7 +88,9 @@ describe('AnalyticsService', () => {
     const prisma = {
       $queryRawUnsafe: jest
         .fn()
-        .mockRejectedValue(new Error('relation "GatewayRequestEvent" does not exist')),
+        .mockRejectedValue(
+          new Error('relation "GatewayRequestEvent" does not exist'),
+        ),
       project: { findFirst: jest.fn() },
     };
     const service = new AnalyticsService(prisma as unknown as PrismaService);
@@ -191,9 +195,11 @@ describe('AnalyticsService', () => {
           .fn()
           .mockResolvedValueOnce(ANALYTICS_EXPORT_MAX_ROWS + 10)
           .mockResolvedValue(ANALYTICS_EXPORT_MAX_ROWS + 10),
-        findMany: jest.fn().mockResolvedValue(
-          Array.from({ length: ANALYTICS_EXPORT_MAX_ROWS }, () => event),
-        ),
+        findMany: jest
+          .fn()
+          .mockResolvedValue(
+            Array.from({ length: ANALYTICS_EXPORT_MAX_ROWS }, () => event),
+          ),
         aggregate: jest.fn().mockResolvedValue({ _avg: { latencyMs: 5 } }),
       },
     };

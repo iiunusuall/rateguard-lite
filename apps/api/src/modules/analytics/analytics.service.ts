@@ -29,29 +29,36 @@ export class AnalyticsService {
     await this.assertReadyAndProject(orgId, projectId);
     const where = this.baseWhere(projectId, range);
 
-    const [total, success, rateLimited, upstreamErrors, authErrors, gatewayErrors, latency] =
-      await Promise.all([
-        this.prisma.gatewayRequestEvent.count({ where }),
-        this.prisma.gatewayRequestEvent.count({
-          where: { ...where, category: GatewayEventCategory.SUCCESS },
-        }),
-        this.prisma.gatewayRequestEvent.count({
-          where: { ...where, category: GatewayEventCategory.RATE_LIMITED },
-        }),
-        this.prisma.gatewayRequestEvent.count({
-          where: { ...where, category: GatewayEventCategory.UPSTREAM_ERROR },
-        }),
-        this.prisma.gatewayRequestEvent.count({
-          where: { ...where, category: GatewayEventCategory.CLIENT_AUTH },
-        }),
-        this.prisma.gatewayRequestEvent.count({
-          where: { ...where, category: GatewayEventCategory.GATEWAY_ERROR },
-        }),
-        this.prisma.gatewayRequestEvent.aggregate({
-          where: { ...where, latencyMs: { not: null } },
-          _avg: { latencyMs: true },
-        }),
-      ]);
+    const [
+      total,
+      success,
+      rateLimited,
+      upstreamErrors,
+      authErrors,
+      gatewayErrors,
+      latency,
+    ] = await Promise.all([
+      this.prisma.gatewayRequestEvent.count({ where }),
+      this.prisma.gatewayRequestEvent.count({
+        where: { ...where, category: GatewayEventCategory.SUCCESS },
+      }),
+      this.prisma.gatewayRequestEvent.count({
+        where: { ...where, category: GatewayEventCategory.RATE_LIMITED },
+      }),
+      this.prisma.gatewayRequestEvent.count({
+        where: { ...where, category: GatewayEventCategory.UPSTREAM_ERROR },
+      }),
+      this.prisma.gatewayRequestEvent.count({
+        where: { ...where, category: GatewayEventCategory.CLIENT_AUTH },
+      }),
+      this.prisma.gatewayRequestEvent.count({
+        where: { ...where, category: GatewayEventCategory.GATEWAY_ERROR },
+      }),
+      this.prisma.gatewayRequestEvent.aggregate({
+        where: { ...where, latencyMs: { not: null } },
+        _avg: { latencyMs: true },
+      }),
+    ]);
 
     const failed = total - success;
     return {
@@ -130,7 +137,11 @@ export class AnalyticsService {
     };
   }
 
-  async errorBreakdown(orgId: string, projectId: string, range: AnalyticsRange) {
+  async errorBreakdown(
+    orgId: string,
+    projectId: string,
+    range: AnalyticsRange,
+  ) {
     await this.assertReadyAndProject(orgId, projectId);
     const grouped = await this.prisma.gatewayRequestEvent.groupBy({
       by: ['category'],
