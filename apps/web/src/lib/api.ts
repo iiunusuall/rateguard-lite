@@ -23,6 +23,16 @@ export class ApiError extends Error {
   }
 }
 
+/** Raw server text for callers that branch on a known API phrase. Not for display. */
+export function apiErrorDetail(error: ApiError): string {
+  const message = error.body?.message;
+  if (typeof message === 'string') return message;
+  if (Array.isArray(message)) {
+    return message.filter((item) => typeof item === 'string').join(', ');
+  }
+  return '';
+}
+
 type RequestOptions = {
   method?: string;
   body?: unknown;
