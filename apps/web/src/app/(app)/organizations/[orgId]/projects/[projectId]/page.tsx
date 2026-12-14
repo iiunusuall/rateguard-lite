@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { FormEvent, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { OrgRouteBreadcrumb } from '@/components/layout/org-route-breadcrumb';
@@ -12,6 +12,12 @@ import {
   revokeApiKey,
   rotateApiKey,
 } from '@/features/api-keys/api';
+import {
+  expirationForLifetime,
+  getKeyLifecycle,
+  KEY_LIFETIMES,
+  type KeyLifetime,
+} from '@/features/api-keys/lifecycle';
 import { apiKeyUsageHref } from '@/features/quota/map-key-usage';
 import { listUpstreams } from '@/features/upstreams/api';
 import { Badge } from '@/components/ui/badge';
@@ -19,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import { PageHeader } from '@/components/ui/page-header';
 import {
   Card,
@@ -34,10 +41,17 @@ export default function ProjectApiKeysPage() {
   const params = useParams<{ orgId: string; projectId: string }>();
   const { orgId, projectId } = params;
   const queryClient = useQueryClient();
-  const { t, formatNumber } = useI18n();
+  const { t, formatDate, formatNumber } = useI18n();
 
   const [name, setName] = useState('');
   const [rpm, setRpm] = useState('60');
+  const [lifetime, setLifetime] = useState<KeyLifetime | null>(null);
+  const [attentionOnly, setAttentionOnly] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [rawKeyNotice, setRawKeyNotice] = useState<string | null>(null);
@@ -68,6 +82,7 @@ export default function ProjectApiKeysPage() {
       createApiKey(orgId, projectId, {
         name,
         requestsPerMinute: Number(rpm) || 60,
+        expiresAt: expirationForLifetime(lifetime),
       }),
     onSuccess: async (data) => {
       setName('');
@@ -144,9 +159,23 @@ export default function ProjectApiKeysPage() {
   }
 
   const project = projectQuery.data;
-  const activeKeys = (keysQuery.data ?? []).filter(
-    (key) => key.status === 'ACTIVE',
+  const keys = (keysQuery.data ?? []).map((key) => ({
+    key,
+    lifecycle: getKeyLifecycle(key, now),
+  }));
+  const activeKeys = keys.filter(({ lifecycle }) =>
+    lifecycle === 'active' || lifecycle === 'expiring',
   ).length;
+  const attentionKeys = keys.filter(({ lifecycle }) =>
+    lifecycle === 'expired' || lifecycle === 'expiring',
+  );
+  const visibleKeys = attentionOnly ? attentionKeys : keys;
+  const lifecycleLabels = {
+    active: { label: t('project.keyActive'), variant: 'success' },
+    expiring: { label: t('project.keyExpiring'), variant: 'warning' },
+    expired: { label: t('project.keyExpired'), variant: 'danger' },
+    revoked: { label: t('project.keyRevoked'), variant: 'secondary' },
+  } as const;
   const activeUpstreams = (upstreamsQuery.data ?? []).filter(
     (upstream) => upstream.status === 'ACTIVE',
   ).length;
@@ -227,7 +256,7 @@ export default function ProjectApiKeysPage() {
           <CardDescription>{t('project.createKeyDescription')}</CardDescription>
         </CardHeader>
         <CardContent>
-          <form className="grid gap-4 md:grid-cols-3" onSubmit={onCreate}>
+          <form className="grid gap-4 md:grid-cols-2 xl:grid-cols-4" onSubmit={onCreate}>
             <div className="space-y-2">
               <Label htmlFor="keyName">{t('project.keyName')}</Label>
               <Input
@@ -248,6 +277,24 @@ export default function ProjectApiKeysPage() {
                 className="ltr-isolate"
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="key-lifetime">{t('project.keyLifetime')}</Label>
+              <Select
+                id="key-lifetime"
+                value={lifetime ?? ''}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  setLifetime(KEY_LIFETIMES.find((days) => days === value) ?? null);
+                }}
+              >
+                <option value="">{t('project.keyNoExpiry')}</option>
+                {KEY_LIFETIMES.map((days) => (
+                  <option value={days} key={days}>
+                    {t('project.keyLifetimeDays', { days: formatNumber(days) })}
+                  </option>
+                ))}
+              </Select>
+            </div>
             <div className="flex items-end">
               <Button type="submit" disabled={createMutation.isPending}>
                 {createMutation.isPending
@@ -266,26 +313,60 @@ export default function ProjectApiKeysPage() {
       {keysQuery.isError ? (
         <p className="text-danger">{t('project.loadKeysFailed')}</p>
       ) : null}
-      {(keysQuery.data?.length ?? 0) === 0 && !keysQuery.isLoading ? (
+      {keysQuery.isSuccess && keys.length === 0 ? (
         <p className="text-sm text-muted">{t('project.noKeys')}</p>
       ) : null}
 
+      {keysQuery.isSuccess && keys.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            aria-pressed={attentionOnly}
+            onClick={() => setAttentionOnly((current) => !current)}
+          >
+            {t('project.keyNeedsAttention', { count: formatNumber(attentionKeys.length) })}
+          </Button>
+        </div>
+      ) : null}
+      {attentionOnly && keysQuery.isSuccess && visibleKeys.length === 0 ? (
+        <p role="status" className="text-sm text-muted">{t('project.keyNoAttention')}</p>
+      ) : null}
+
       <div className="space-y-3">
-        {keysQuery.data?.map((key) => (
+        {visibleKeys.map(({ key, lifecycle }) => (
           <div
             key={key.id}
             className="rounded-lg border border-border bg-surface/80 p-4"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="font-medium text-foreground">{key.name}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-medium text-foreground">{key.name}</p>
+                  <Badge variant={lifecycleLabels[lifecycle].variant}>
+                    {lifecycleLabels[lifecycle].label}
+                  </Badge>
+                </div>
                 <p className="font-mono text-xs text-muted ltr-isolate">
                   {key.keyPrefix}…
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  {key.status} · {formatNumber(key.requestsPerMinute)}
-                  {t('project.perMin')}
+                  {formatNumber(key.requestsPerMinute)}{t('project.perMin')}
                 </p>
+                <p className="mt-1 text-xs text-muted">
+                  {key.expiresAt
+                    ? t('project.keyExpiryTime', { time: formatDate(key.expiresAt) })
+                    : t('project.keyNoExpiry')}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {key.lastUsedAt
+                    ? t('project.keyLastUsed', { time: formatDate(key.lastUsedAt) })
+                    : t('project.keyNoUsage')}
+                </p>
+                {lifecycle === 'expired' ? (
+                  <p className="mt-1 text-xs text-muted">{t('project.keyReplaceExpired')}</p>
+                ) : null}
               </div>
               <div className="flex flex-wrap gap-2">
                 <Link
@@ -303,7 +384,7 @@ export default function ProjectApiKeysPage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={key.status === 'REVOKED' || keyActionPending}
+                  disabled={lifecycle === 'revoked' || lifecycle === 'expired' || keyActionPending}
                   onClick={() => {
                     setActionError(null);
                     setKeyAction({
