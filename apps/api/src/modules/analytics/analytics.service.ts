@@ -236,32 +236,70 @@ export class AnalyticsService {
     limit = 10,
   ) {
     await this.assertReadyAndProject(orgId, projectId);
-    const grouped = await this.prisma.gatewayRequestEvent.groupBy({
-      by: ['upstreamId', 'upstreamSlug'],
-      where: this.baseWhere(projectId, range),
-      _count: { _all: true },
-      orderBy: { _count: { upstreamId: 'desc' } },
-      take: Math.min(Math.max(limit, 1), 50),
-    });
-    const ids = grouped
-      .map((g) => g.upstreamId)
-      .filter((id): id is string => Boolean(id));
-    const upstreams = await this.prisma.upstream.findMany({
-      where: { id: { in: ids }, projectId },
-      select: { id: true, name: true, slug: true, status: true },
-    });
-    const byId = new Map(upstreams.map((u) => [u.id, u]));
+    const take = Number.isFinite(limit)
+      ? Math.min(Math.max(Math.trunc(limit), 1), 50)
+      : 10;
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        upstreamId: string | null;
+        name: string | null;
+        slug: string | null;
+        status: 'ACTIVE' | 'INACTIVE' | null;
+        requests: bigint;
+        upstreamErrors: bigint;
+        p95LatencyMs: number | null;
+      }>
+    >(Prisma.sql`
+      WITH ranked AS (
+        SELECT
+          "upstreamId",
+          CASE WHEN "upstreamId" IS NULL THEN "upstreamSlug" END AS historical_slug,
+          COUNT(*) AS requests,
+          COUNT(*) FILTER (WHERE category = 'UPSTREAM_ERROR') AS "upstreamErrors",
+          percentile_cont(0.95) WITHIN GROUP (ORDER BY "latencyMs")
+            FILTER (WHERE category IN ('SUCCESS', 'UPSTREAM_ERROR')) AS "p95LatencyMs"
+        FROM "GatewayRequestEvent"
+        WHERE "projectId" = ${projectId}
+          AND "createdAt" >= ${range.from}
+          AND "createdAt" <= ${range.to}
+        GROUP BY 1, 2
+        ORDER BY requests DESC, "upstreamId" ASC NULLS LAST, historical_slug ASC NULLS LAST
+        LIMIT ${take}
+      )
+      SELECT
+        ranked."upstreamId",
+        upstream.name,
+        COALESCE(upstream.slug, ranked.historical_slug, last_seen."upstreamSlug") AS slug,
+        upstream.status::text AS status,
+        ranked.requests,
+        ranked."upstreamErrors",
+        ranked."p95LatencyMs"
+      FROM ranked
+      LEFT JOIN "Upstream" upstream
+        ON upstream.id = ranked."upstreamId" AND upstream."projectId" = ${projectId}
+      LEFT JOIN LATERAL (
+        SELECT event."upstreamSlug"
+        FROM "GatewayRequestEvent" event
+        WHERE upstream.id IS NULL
+          AND event."upstreamId" = ranked."upstreamId"
+          AND event."projectId" = ${projectId}
+          AND event."createdAt" >= ${range.from}
+          AND event."createdAt" <= ${range.to}
+          AND event."upstreamSlug" IS NOT NULL
+        ORDER BY event."createdAt" DESC, event.id DESC
+        LIMIT 1
+      ) last_seen ON true
+      ORDER BY ranked.requests DESC, ranked."upstreamId" ASC NULLS LAST,
+        ranked.historical_slug ASC NULLS LAST
+    `);
+
     return {
-      items: grouped.map((g) => {
-        const upstream = g.upstreamId ? byId.get(g.upstreamId) : undefined;
-        return {
-          upstreamId: g.upstreamId,
-          name: upstream?.name ?? g.upstreamSlug ?? 'Unknown upstream',
-          slug: upstream?.slug ?? g.upstreamSlug,
-          status: upstream?.status ?? null,
-          requests: g._count._all,
-        };
-      }),
+      items: rows.map((row) => ({
+        ...row,
+        name: row.name ?? row.slug ?? 'Unknown upstream',
+        requests: Number(row.requests),
+        upstreamErrors: Number(row.upstreamErrors),
+      })),
     };
   }
 

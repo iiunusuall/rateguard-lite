@@ -1438,6 +1438,50 @@ describe('RateGuard Lite (e2e)', () => {
         expect(emptyRanks.body).toMatchObject({ total: 0, items: [], mostRequestedEndpoint: null });
 
 
+        // A separate window avoids mixing these synthetic rows with the endpoint fixture.
+        const firstUpstreamAt = new Date(rankedAt.getTime() - 3_600_000);
+        const lastUpstreamAt = new Date(firstUpstreamAt.getTime() + 1000);
+        const upstreamRange = new URLSearchParams({
+          from: firstUpstreamAt.toISOString(),
+          to: lastUpstreamAt.toISOString(),
+        }).toString();
+        const upstreamSample = (latencyMs: number | null, failed = false) => ({
+          ...sample('/upstream-fixture', latencyMs, failed),
+          createdAt: firstUpstreamAt,
+        });
+        const otherProject = await prisma.project.create({
+          data: { organizationId: orgId, slug: 'other-upstream-fixture', name: 'Other project' },
+        });
+        await prisma.gatewayRequestEvent.createMany({
+          data: [
+            { ...upstreamSample(0), upstreamId, upstreamSlug: 'old-name' },
+            { ...upstreamSample(100, true), upstreamId, upstreamSlug: 'new-name', createdAt: lastUpstreamAt },
+            { ...upstreamSample(999), upstreamId, upstreamSlug: 'new-name', category: 'RATE_LIMITED', statusCode: 429, rateLimited: true },
+            { ...upstreamSample(null), upstreamSlug: 'a-history' },
+            { ...upstreamSample(0), upstreamSlug: 'z-history' },
+            { ...upstreamSample(200), category: 'GATEWAY_ERROR', statusCode: 500 },
+            { ...upstreamSample(1000, true), upstreamId, createdAt: new Date(lastUpstreamAt.getTime() + 1) },
+            { ...upstreamSample(1000, true), projectId: otherProject.id, upstreamSlug: 'a-history' },
+          ],
+        });
+        const upstreamReport = (query = '') => request(app.getHttpServer())
+          .get(`${base}/top-upstreams?${upstreamRange}${query}`)
+          .set('Authorization', `Bearer ${token}`);
+        const upstreamMetrics = await upstreamReport();
+        expect(upstreamMetrics.status).toBe(200);
+        expect(upstreamMetrics.body.items).toMatchObject([
+          { upstreamId, status: 'ACTIVE', requests: 3, upstreamErrors: 1, p95LatencyMs: 95 },
+          { upstreamId: null, slug: 'a-history', requests: 1, upstreamErrors: 0, p95LatencyMs: null },
+          { upstreamId: null, slug: 'z-history', requests: 1, upstreamErrors: 0, p95LatencyMs: 0 },
+          { upstreamId: null, slug: null, requests: 1, upstreamErrors: 0, p95LatencyMs: null },
+        ]);
+        expect((await upstreamReport('&limit=2')).body.items).toEqual(upstreamMetrics.body.items.slice(0, 2));
+        expect((await upstreamReport('&limit=invalid')).body.items).toEqual(upstreamMetrics.body.items);
+        const deniedUpstreams = await request(app.getHttpServer())
+          .get(`${base}/top-upstreams?${upstreamRange}`)
+          .set('Authorization', `Bearer ${memberToken}`);
+        expect(deniedUpstreams.status).toBe(403);
+
         const ownerLatencyAllowed = await request(app.getHttpServer())
           .get(`${base}/latency-trend?range=24h`)
           .set('Authorization', `Bearer ${token}`);
