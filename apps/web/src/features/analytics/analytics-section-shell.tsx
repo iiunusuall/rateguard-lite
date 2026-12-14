@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   createContext,
   useContext,
@@ -18,6 +19,7 @@ import {
   useAnalyticsWorkspace,
   type AnalyticsWorkspaceState,
 } from '@/features/analytics/use-workspace';
+import { CopyMonitoringViewLink } from './copy-monitoring-view-link';
 import { resolveAnalyticsFeedback } from '@/features/analytics/analytics-feedback';
 import type { AnalyticsRangePreset } from '@/features/analytics/api';
 import { membershipRoleLabel } from '@/features/organizations/role-label';
@@ -85,6 +87,7 @@ export function AnalyticsSectionShell({
   children,
 }: AnalyticsSectionShellProps) {
   const { t } = useI18n();
+  const pathname = usePathname();
   const {
     hydrated,
     orgId,
@@ -171,12 +174,34 @@ export function AnalyticsSectionShell({
     );
   }
 
+  const shareScope =
+    !hideRange &&
+    contextReady &&
+    analyticsAllowed &&
+    !projectsQuery.isError &&
+    projectsQuery.data?.some((project) => project.id === projectId)
+      ? { orgId, projectId, range }
+      : null;
+
   return (
     <div className="rg-page">
       <PageHeader
         title={title}
         description={description}
-        actions={actions}
+        actions={
+          shareScope ? (
+            <>
+              {actions}
+              {/* Remount when scope changes so pending results can't restore an old link. */}
+              <CopyMonitoringViewLink
+                key={JSON.stringify([pathname, orgId, projectId, range])}
+                scope={shareScope}
+              />
+            </>
+          ) : (
+            actions
+          )
+        }
         helpArticleId={helpArticleId}
       />
 
