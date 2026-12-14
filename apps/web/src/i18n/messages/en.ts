@@ -166,6 +166,10 @@ export const en = {
     hubTitle: 'Learn',
     hubDescription:
       'In-product documentation for RateGuard Lite. Lesson progress is saved in this browser and is not system health.',
+    searchLabel: 'Search lessons',
+    searchPlaceholder: 'Try API keys or rate limits',
+    searchResultCount: 'Matching lessons: {count}',
+    searchEmpty: 'No matching lessons. Try a different keyword.',
     progressLabel: 'Lesson progress',
     progressHint:
       'Tracks which Learn articles you finished. It does not mean the gateway or databases are healthy.',
