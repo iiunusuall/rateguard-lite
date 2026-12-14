@@ -33,21 +33,27 @@ export class AuditService {
       pageSize?: number;
       action?: string;
       entityType?: string;
+      from?: Date;
+      to?: Date;
     } = {},
   ) {
     const page = Math.max(options.page ?? 1, 1);
     const pageSize = Math.min(Math.max(options.pageSize ?? 20, 1), 100);
+    const { from, to } = options;
     const where: Prisma.AuditLogWhereInput = {
       organizationId,
       ...(options.action ? { action: options.action } : {}),
       ...(options.entityType ? { entityType: options.entityType } : {}),
+      ...(from || to
+        ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } }
+        : {}),
     };
 
     const [total, rows] = await Promise.all([
       this.prisma.auditLog.count({ where }),
       this.prisma.auditLog.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
