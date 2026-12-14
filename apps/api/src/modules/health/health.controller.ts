@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Header, ServiceUnavailableException } from '@nestjs/common';
 import { RATEGUARD_SERVICE_NAME } from '@rateguard/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
@@ -28,5 +28,15 @@ export class HealthController {
       },
       timestamp: new Date().toISOString(),
     };
+  }
+
+  @Get('ready')
+  @Header('Cache-Control', 'no-store')
+  async ready() {
+    const health = await this.check();
+    if (health.status !== 'ok') {
+      throw new ServiceUnavailableException('Required dependencies are not ready');
+    }
+    return { status: 'ready' };
   }
 }
