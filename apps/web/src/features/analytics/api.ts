@@ -1,5 +1,6 @@
 import type {
   AnalyticsActivityItem,
+  AnalyticsEndpointSort,
   AnalyticsEndpointsPage,
   AnalyticsLatencySummary,
   AnalyticsLatencyTrend,
@@ -151,8 +152,9 @@ export function fetchEndpointAggregates(
   range: AnalyticsRangePreset,
   page = 1,
   pageSize = 20,
+  sortBy: AnalyticsEndpointSort = 'requests',
 ) {
   return apiFetch<AnalyticsEndpointsPage>(
-    `/v1/organizations/${orgId}/projects/${projectId}/analytics/endpoints?${rangeQuery(range)}&page=${page}&pageSize=${pageSize}`,
+    `/v1/organizations/${orgId}/projects/${projectId}/analytics/endpoints?${rangeQuery(range)}&page=${page}&pageSize=${pageSize}&sortBy=${encodeURIComponent(sortBy)}`,
   );
 }
