@@ -1,6 +1,6 @@
 /**
  * Activity list placeholder retention (RG-2026-09).
- * Keep previous rows only for pagination within the same org/project/range.
+ * Keep previous rows only for pagination within the same org/project/range/status.
  */
 export function keepActivityPlaceholder<T>(input: {
   previousData: T | undefined;
@@ -8,12 +8,13 @@ export function keepActivityPlaceholder<T>(input: {
   orgId: string;
   projectId: string;
   range: string;
+  status?: string;
 }): T | undefined {
   if (input.previousData === undefined || !input.previousQueryKey) {
     return undefined;
   }
 
-  const [ns, resource, prevOrgId, prevProjectId, prevRange] =
+  const [ns, resource, prevOrgId, prevProjectId, prevRange, , prevStatus] =
     input.previousQueryKey;
 
   if (ns !== 'analytics' || resource !== 'activity') {
@@ -23,7 +24,8 @@ export function keepActivityPlaceholder<T>(input: {
   if (
     prevOrgId !== input.orgId ||
     prevProjectId !== input.projectId ||
-    prevRange !== input.range
+    prevRange !== input.range ||
+    prevStatus !== input.status
   ) {
     return undefined;
   }

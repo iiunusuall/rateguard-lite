@@ -240,16 +240,35 @@ export class AnalyticsService {
     range: AnalyticsRange,
     page = 1,
     pageSize = 20,
+    status?: string,
   ) {
     await this.assertReadyAndProject(orgId, projectId);
     const take = Math.min(Math.max(pageSize, 1), 100);
     const skip = (Math.max(page, 1) - 1) * take;
     const where = this.baseWhere(projectId, range);
+    switch (status) {
+      case undefined:
+        break;
+      case '2xx':
+        where.statusCode = { gte: 200, lt: 300 };
+        break;
+      case '4xx':
+        where.statusCode = { gte: 400, lt: 500 };
+        break;
+      case '5xx':
+        where.statusCode = { gte: 500, lt: 600 };
+        break;
+      case '429':
+        where.statusCode = 429;
+        break;
+      default:
+        throw new BadRequestException('Invalid activity status filter');
+    }
     const [total, rows] = await Promise.all([
       this.prisma.gatewayRequestEvent.count({ where }),
       this.prisma.gatewayRequestEvent.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take,
         include: {

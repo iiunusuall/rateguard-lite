@@ -12,6 +12,45 @@ describe('AnalyticsService', () => {
     resetAnalyticsSchemaCacheForTests();
   });
 
+  it.each([
+    [undefined, undefined],
+    ['2xx', { gte: 200, lt: 300 }],
+    ['4xx', { gte: 400, lt: 500 }],
+    ['5xx', { gte: 500, lt: 600 }],
+    ['429', 429],
+  ])('applies activity status %s to the count and paginated rows', async (status, statusCode) => {
+    const count = jest.fn().mockResolvedValue(45);
+    const findMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      $queryRawUnsafe: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
+      project: { findFirst: jest.fn().mockResolvedValue({ id: 'proj' }) },
+      gatewayRequestEvent: { count, findMany },
+    };
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    const range = { from: new Date('2026-01-01'), to: new Date('2026-01-02') };
+    const result = await service.recentActivity('org', 'proj', range, 2, 20, status);
+    const where = count.mock.calls[0][0].where;
+    expect(where).toMatchObject({ projectId: 'proj', createdAt: { gte: range.from, lte: range.to } });
+    expect(where.statusCode).toEqual(statusCode);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where,
+      skip: 20,
+      take: 20,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    }));
+    expect(result).toMatchObject({ total: 45, page: 2, pageSize: 20 });
+  });
+
+  it('rejects unknown activity status filters', async () => {
+    const prisma = {
+      $queryRawUnsafe: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
+      project: { findFirst: jest.fn().mockResolvedValue({ id: 'proj' }) },
+    };
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    await expect(service.recentActivity('org', 'proj', service.parseRange({}), 1, 20, 'unknown'))
+      .rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('parses preset and custom ranges', () => {
     const service = new AnalyticsService({} as PrismaService);
     const day = service.parseRange({ range: '24h' });
