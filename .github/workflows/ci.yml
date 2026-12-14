@@ -178,3 +178,25 @@ jobs:
           npm run test -w @rateguard/api --
           --ci --runInBand --forceExit
           --testPathPattern='invitation-concurrency|default-policy-concurrency'
+
+  db-recovery:
+    name: PostgreSQL backup and restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+
+      - name: Run the disposable recovery drill
+        # The test suite creates and removes its own Postgres container.
+        run: npm run test:db-ops
