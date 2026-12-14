@@ -14,6 +14,7 @@ export function createApiKey(
     name: string;
     requestsPerMinute?: number;
     requestsPerDay?: number;
+    expiresAt?: string;
   },
 ) {
   return apiFetch<ApiKeyCreated>(
