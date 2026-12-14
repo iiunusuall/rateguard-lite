@@ -869,6 +869,13 @@ export const en = {
     pickerTitle: 'Choose a project',
     pickerBody:
       'Analytics are scoped to a project. Select an organization project to open the monitoring workspace.',
+    copyViewLink: 'Copy view link',
+    viewLinkHint: 'Includes this project and time range. Access is still required.',
+    viewLinkCopied: 'View link copied.',
+    viewLinkCopying: 'Copying view link…',
+    viewLinkManual: 'Couldn’t copy automatically. Copy the selected link.',
+    viewLinkField: 'Monitoring view link',
+    viewLinkUnavailable: 'Could not create a link for this view.',
     loading: 'Loading analytics…',
     unavailable: 'Analytics unavailable for this project.',
     schemaMissing:
