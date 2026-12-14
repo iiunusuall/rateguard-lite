@@ -170,6 +170,10 @@ export const fa = {
     hubTitle: 'آموزش',
     hubDescription:
       'مستندات داخل محصول برای RateGuard Lite. پیشرفت درس‌ها در این مرورگر ذخیره می‌شود و وضعیت سلامت سیستم نیست.',
+    searchLabel: 'جست‌وجوی درس‌ها',
+    searchPlaceholder: 'مثلاً کلید API یا محدودیت نرخ',
+    searchResultCount: 'درس‌های یافت‌شده: {count}',
+    searchEmpty: 'درسی پیدا نشد. واژهٔ دیگری را امتحان کنید.',
     progressLabel: 'پیشرفت درس',
     progressHint:
       'نشان می‌دهد کدام مقالات آموزش را تمام کرده‌اید. به‌معنای سالم بودن دروازه یا پایگاه‌داده نیست.',
