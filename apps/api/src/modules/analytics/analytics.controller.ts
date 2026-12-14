@@ -7,7 +7,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiProduces, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -217,6 +217,12 @@ export class AnalyticsController {
   }
 
   @Get('endpoints')
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    enum: ['requests', 'failures', 'p95'],
+    description: 'Rank all endpoint groups before pagination (default: requests).',
+  })
   @ApiOperation({
     summary: 'Aggregated endpoint analytics',
     description:
@@ -230,6 +236,7 @@ export class AnalyticsController {
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('sortBy') sortBy?: string,
   ) {
     const parsed = this.analyticsService.parseRange({ range, from, to });
     return this.analyticsService.endpoints(
@@ -238,6 +245,7 @@ export class AnalyticsController {
       parsed,
       page ? Number(page) : 1,
       pageSize ? Number(pageSize) : 20,
+      sortBy,
     );
   }
 }

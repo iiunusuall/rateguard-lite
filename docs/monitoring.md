@@ -32,7 +32,7 @@ Query parameters:
 
 ### Endpoints
 
-`GET …/endpoints` aggregates `GatewayRequestEvent` by `method` + `path` for the selected project and range, including totals, success/failure/rate-limited counts, average latency, and p95 latency. Results are ordered by request volume and paginated.
+`GET …/endpoints` aggregates `GatewayRequestEvent` by `method` + `path` for the selected project and range, including totals, success/failure/rate-limited counts, average latency, and p95 latency. Set `sortBy=requests|failures|p95` to rank by request count (default), failed request count, or p95 latency across the entire selected range before pagination. Missing p95 values sort last; a measured zero is valid. The response includes `mostRequestedEndpoint` independently of the selected sort and page. An out-of-range page returns empty `items` but retains the total and traffic leader; a range with no data returns a null leader. Rankings can shift between page requests as new traffic arrives.
 
 ## Data source
 

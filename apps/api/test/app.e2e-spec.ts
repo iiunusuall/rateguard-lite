@@ -1383,6 +1383,61 @@ describe('RateGuard Lite (e2e)', () => {
           .set('Authorization', `Bearer ${token}`);
         expect(ownerStillAllowed.status).toBe(200);
 
+        // Isolated range with known volume, failure and latency leaders.
+        const rankedAt = new Date(Date.now() - 3 * 60 * 60 * 1000);
+        const fixedRange = new URLSearchParams({
+          from: new Date(rankedAt.getTime() - 1000).toISOString(),
+          to: new Date(rankedAt.getTime() + 1000).toISOString(),
+        }).toString();
+        const sample = (path: string, latencyMs: number | null, failed = false) => ({
+          projectId,
+          method: 'GET',
+          path,
+          statusCode: failed ? 502 : 200,
+          category: failed ? 'UPSTREAM_ERROR' as const : 'SUCCESS' as const,
+          latencyMs,
+          createdAt: rankedAt,
+        });
+        await prisma.gatewayRequestEvent.createMany({
+          data: [
+            ...Array.from({ length: 3 }, () => sample('/volume', 5)),
+            sample('/failures', 0, true), sample('/failures', 0, true),
+            sample('/slow-a', 120), sample('/slow-b', 120), sample('/missing', null),
+          ],
+        });
+        const ranks = (query: string) => request(app.getHttpServer())
+          .get(`${base}/endpoints?${fixedRange}&${query}`)
+          .set('Authorization', `Bearer ${token}`);
+        const defaultRanks = await ranks('pageSize=2');
+        const byFailure = await ranks('sortBy=failures&pageSize=2');
+        const slowFirst = await ranks('sortBy=p95&page=1&pageSize=1');
+        const slowSecond = await ranks('sortBy=p95&page=2&pageSize=1');
+        const p95Tail = await ranks('sortBy=p95&page=2&pageSize=3');
+        const outside = await ranks('sortBy=p95&page=99&pageSize=2');
+        for (const response of [defaultRanks, byFailure, slowFirst, slowSecond, p95Tail, outside]) {
+          expect(response.status).toBe(200);
+          expect(response.body.total).toBe(5);
+          expect(response.body.mostRequestedEndpoint).toMatchObject({
+            path: '/volume', total: 3, averageLatencyMs: 5, p95LatencyMs: 5,
+          });
+        }
+        expect(defaultRanks.body.items[0].path).toBe('/volume');
+        expect(byFailure.body.items[0]).toMatchObject({ path: '/failures', failed: 2 });
+        expect(slowFirst.body.items[0].path).toBe('/slow-a');
+        expect(slowSecond.body.items[0].path).toBe('/slow-b');
+        expect(p95Tail.body.items).toMatchObject([
+          { path: '/failures', p95LatencyMs: 0 },
+          { path: '/missing', p95LatencyMs: null },
+        ]);
+        expect(outside.body.items).toEqual([]);
+        expect((await ranks('sortBy=other')).status).toBe(400);
+        const emptyRanks = await request(app.getHttpServer())
+          .get(`${base}/endpoints?from=2020-01-01&to=2020-01-02&sortBy=p95`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(emptyRanks.status).toBe(200);
+        expect(emptyRanks.body).toMatchObject({ total: 0, items: [], mostRequestedEndpoint: null });
+
+
         const ownerLatencyAllowed = await request(app.getHttpServer())
           .get(`${base}/latency-trend?range=24h`)
           .set('Authorization', `Bearer ${token}`);

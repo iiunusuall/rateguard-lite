@@ -523,12 +523,15 @@ export type AnalyticsEndpointAggregate = {
   p95LatencyMs: number | null;
 };
 
+export type AnalyticsEndpointSort = 'requests' | 'failures' | 'p95';
+
 export type AnalyticsEndpointsPage = {
   range: { from: string; to: string };
   page: number;
   pageSize: number;
   total: number;
   items: AnalyticsEndpointAggregate[];
+  mostRequestedEndpoint: AnalyticsEndpointAggregate | null;
 };
 
 export type AnalyticsActivityItem = {
