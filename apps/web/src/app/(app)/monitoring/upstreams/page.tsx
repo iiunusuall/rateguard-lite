@@ -1,14 +1,14 @@
-'use client';
+"use client";
 
-import { Suspense } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { Suspense } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   AnalyticsSectionShell,
   AnalyticsWorkspaceProvider,
   useAnalyticsSectionContext,
-} from '@/features/analytics/analytics-section-shell';
-import { fetchTopUpstreams } from '@/features/analytics/api';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+} from "@/features/analytics/analytics-section-shell";
+import { fetchTopUpstreams } from "@/features/analytics/api";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -16,10 +16,10 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table';
-import { Skeleton } from '@/components/ui/skeleton';
-import { ApiError } from '@/lib/api';
-import { useI18n } from '@/i18n/provider';
+} from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ApiError } from "@/lib/api";
+import { useI18n } from "@/i18n/provider";
 
 function UpstreamsContent() {
   const { t, formatNumber } = useI18n();
@@ -27,7 +27,7 @@ function UpstreamsContent() {
     useAnalyticsSectionContext();
 
   const upstreamsQuery = useQuery({
-    queryKey: ['analytics', 'top-upstreams', orgId, projectId, range],
+    queryKey: ["analytics", "top-upstreams", orgId, projectId, range],
     queryFn: () => fetchTopUpstreams(orgId, projectId, range),
     enabled: contextReady && analyticsAllowed,
   });
@@ -37,12 +37,12 @@ function UpstreamsContent() {
     upstreamsQuery.error.status === 503;
   const forbidden =
     upstreamsQuery.error instanceof ApiError &&
-    upstreamsQuery.error.status === 403;
+    [401, 403].includes(upstreamsQuery.error.status);
 
   return (
     <AnalyticsSectionShell
-      title={t('analyticsNav.upstreams')}
-      description={t('analyticsNav.upstreamsDescription')}
+      title={t("analyticsNav.upstreams")}
+      description={t("analyticsNav.upstreamsDescription")}
       helpArticleId="feat-upstreams"
       loading={upstreamsQuery.isLoading}
       schemaMissing={schemaMissing}
@@ -53,28 +53,46 @@ function UpstreamsContent() {
       <Card>
         <CardHeader className="p-4 pb-2">
           <CardTitle className="text-sm">
-            {t('monitoring.topUpstreamsTitle')}
+            {t("monitoring.topUpstreamsTitle")}
           </CardTitle>
+          <p className="text-sm text-muted">
+            {t("monitoring.upstreamMetricsHelp")}
+          </p>
         </CardHeader>
         <CardContent className="p-4 pt-0">
           {(upstreamsQuery.data?.items.length ?? 0) === 0 ? (
             <p className="py-6 text-center text-sm text-muted">
-              {t('monitoring.chartEmpty')}
+              {t("monitoring.chartEmpty")}
             </p>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('monitoring.upstream')}</TableHead>
-                  <TableHead>{t('monitoring.requests')}</TableHead>
+                  <TableHead scope="col">{t("monitoring.upstream")}</TableHead>
+                  <TableHead scope="col">{t("monitoring.requests")}</TableHead>
+                  <TableHead scope="col">
+                    {t("monitoring.upstreamErrors")}
+                  </TableHead>
+                  <TableHead scope="col">
+                    {t("monitoring.upstreamGatewayP95")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {upstreamsQuery.data?.items.map((item) => (
-                  <TableRow key={item.upstreamId ?? item.name}>
+                  <TableRow
+                    key={JSON.stringify([
+                      item.upstreamId,
+                      item.upstreamId === null ? item.slug : null,
+                    ])}
+                  >
                     <TableCell>
                       <div className="min-w-0">
-                        <p className="font-medium text-foreground">{item.name}</p>
+                        <p className="font-medium text-foreground">
+                          {item.upstreamId === null && item.slug === null
+                            ? t("monitoring.upstreamUnattributed")
+                            : item.name}
+                        </p>
                         {item.slug ? (
                           <p className="font-mono text-xs text-muted ltr-isolate">
                             {item.slug}
@@ -84,6 +102,18 @@ function UpstreamsContent() {
                     </TableCell>
                     <TableCell className="tabular-nums">
                       {formatNumber(item.requests)}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {item.upstreamErrors == null
+                        ? t("monitoring.upstreamNoSample")
+                        : formatNumber(item.upstreamErrors)}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {item.p95LatencyMs == null
+                        ? t("monitoring.upstreamNoSample")
+                        : t("monitoring.upstreamLatencyMs", {
+                            value: formatNumber(Math.round(item.p95LatencyMs)),
+                          })}
                     </TableCell>
                   </TableRow>
                 ))}
