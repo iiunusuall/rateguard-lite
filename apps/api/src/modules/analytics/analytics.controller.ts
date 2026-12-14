@@ -169,6 +169,7 @@ export class AnalyticsController {
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('status') status?: string,
   ) {
     const parsed = this.analyticsService.parseRange({ range, from, to });
     return this.analyticsService.recentActivity(
@@ -177,6 +178,7 @@ export class AnalyticsController {
       parsed,
       page ? Number(page) : 1,
       pageSize ? Number(pageSize) : 20,
+      status,
     );
   }
 
