@@ -143,7 +143,12 @@ before(async () => {
   let ready = false;
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
-      await exec('docker', ['exec', container, 'pg_isready', '-U', user, '-d', sourceDb]);
+      // The initialization server listens on Unix sockets only. Wait for
+      // the final TCP server and an actual successful query.
+      await exec('docker', [
+        'exec', container, 'psql', '-h', '127.0.0.1', '-U', user, '-d',
+        sourceDb, '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1',
+      ]);
       ready = true;
       break;
     } catch {
@@ -242,6 +247,34 @@ test('failed backup exits non-zero and writes no dump', async () => {
   const names = await (await import('node:fs/promises')).readdir(dir);
   assert.equal(names.some((name) => name.endsWith('.dump')), false);
   await rm(dir, { recursive: true, force: true });
+});
+
+test('operator commands back up, dry-run, and restore into a fresh database', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'rg operator drill '));
+  const drillDb = 'rg_cli_drill';
+  try {
+    await psql('postgres', 'CREATE DATABASE rg_cli_drill;');
+    await exec(process.execPath, [
+      path.join(here, 'backup.mjs'), '--container', container, '--user', user,
+      '--database', sourceDb, '--dir', dir, '--retain', '1',
+    ]);
+    const dumps = (await readdir(dir)).filter((name) => name.endsWith('.dump'));
+    assert.equal(dumps.length, 1);
+    const restoreArgs = [
+      path.join(here, 'restore.mjs'), '--container', container, '--user', user,
+      '--database', drillDb, '--file', path.join(dir, dumps[0]),
+    ];
+    const dryRun = await exec(process.execPath, [...restoreArgs, '--dry-run']);
+    assert.match(dryRun.stdout, /No data was written/);
+    const empty = await psql(drillDb, "SELECT to_regclass('public.kept');");
+    assert.equal(empty.stdout.trim(), '');
+
+    await exec(process.execPath, [...restoreArgs, '--confirm', drillDb]);
+    const rows = await psql(drillDb, 'SELECT id FROM kept;');
+    assert.equal(rows.stdout.trim(), '7');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('invalid backup and checksum mismatch are rejected', async () => {
