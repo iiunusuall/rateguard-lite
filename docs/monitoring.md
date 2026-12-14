@@ -34,6 +34,20 @@ Query parameters:
 
 `GET …/endpoints` aggregates `GatewayRequestEvent` by `method` + `path` for the selected project and range, including totals, success/failure/rate-limited counts, average latency, and p95 latency. Set `sortBy=requests|failures|p95` to rank by request count (default), failed request count, or p95 latency across the entire selected range before pagination. Missing p95 values sort last; a measured zero is valid. The response includes `mostRequestedEndpoint` independently of the selected sort and page. An out-of-range page returns empty `items` but retains the total and traffic leader; a range with no data returns a null leader. Rankings can shift between page requests as new traffic arrives.
 
+### Upstream errors and gateway latency
+
+Monitoring → Upstreams lists the busiest upstreams in the selected window,
+with both request volume and events classified as upstream errors. Gateway
+rejections, such as local rate limiting, are not counted as upstream errors.
+P95 is the 95th percentile of recorded **gateway latency** for successful and
+upstream-error events. It is not a live health check or an upstream-only
+timing measurement. If there are no eligible timings, the dashboard shows
+“Not available” rather than zero.
+
+Requests with an upstream ID stay together when its slug changes. Older events
+with no ID are grouped by their recorded slug. Events with neither an ID nor a
+slug appear as unattributed.
+
 ## Data source
 
 Events come from `GatewayRequestEvent` rows written best-effort on the gateway path. Paths are stored without query strings. Raw keys and bodies are never persisted.
