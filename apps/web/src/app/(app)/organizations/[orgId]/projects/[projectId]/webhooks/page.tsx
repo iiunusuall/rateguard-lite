@@ -14,6 +14,7 @@ import {
   testProjectWebhook,
   upsertProjectWebhook,
 } from '@/features/webhooks/api';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { PageHeader } from '@/components/ui/page-header';
@@ -32,6 +33,13 @@ import {
 import { ApiError, apiErrorDetail } from '@/lib/api';
 import { useI18n } from '@/i18n/provider';
 
+const DELIVERY_EVENTS = {
+  RATE_LIMITED: 'webhooks.eventRateLimited',
+  UPSTREAM_ERROR: 'webhooks.eventUpstream',
+  GATEWAY_ERROR: 'webhooks.eventGateway',
+  WEBHOOK_TEST: 'webhooks.eventTest',
+} as const;
+
 const ALL_EVENTS: WebhookEventCategory[] = [
   'RATE_LIMITED',
   'UPSTREAM_ERROR',
@@ -42,7 +50,8 @@ export default function ProjectWebhooksPage() {
   const params = useParams<{ orgId: string; projectId: string }>();
   const { orgId, projectId } = params;
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, formatDate, formatNumber } = useI18n();
+  const [deliveryFilter, setDeliveryFilter] = useState('ALL');
 
   const [url, setUrl] = useState('');
   const [enabled, setEnabled] = useState(true);
@@ -114,19 +123,26 @@ export default function ProjectWebhooksPage() {
 
   const testMutation = useMutation({
     mutationFn: () => testProjectWebhook(orgId, projectId),
-    onSuccess: (data) => {
+    onMutate: () => {
       setError(null);
+      setMessage(null);
+      setDeliveryFilter('ALL');
+    },
+    onSuccess: (data) => {
       setMessage(
         t('webhooks.testSuccess', {
           status: String(data.statusCode ?? ''),
         }),
       );
-      void queryClient.invalidateQueries({
-        queryKey: ['webhook-deliveries', orgId, projectId],
-      });
     },
     onError: (err) =>
       setError(err instanceof ApiError ? err.message : t('webhooks.testFailed')),
+    // Receiver failures are also recorded by the server before it returns an error.
+    onSettled: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ['webhook-deliveries', orgId, projectId],
+      });
+    },
   });
 
   const rotateMutation = useMutation({
@@ -204,6 +220,10 @@ export default function ProjectWebhooksPage() {
     saveMutation.mutate();
   }
 
+  const deliveryRows = (deliveriesQuery.data ?? []).filter(
+    (attempt) => deliveryFilter === 'ALL' || attempt.status === deliveryFilter,
+  );
+
   const schemaMissing =
     webhookQuery.error instanceof ApiError && webhookQuery.error.status === 503;
 
@@ -230,11 +250,11 @@ export default function ProjectWebhooksPage() {
       />
 
       {message ? (
-        <p className="rounded-lg border border-success/40 bg-success-soft px-3 py-2 text-sm text-success">
+        <p role="status" className="rounded-lg border border-success/40 bg-success-soft px-3 py-2 text-sm text-success">
           {message}
         </p>
       ) : null}
-      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
 
       {secretNotice ? (
         <div className="rounded-lg border border-warning/40 bg-warning-soft p-4 text-sm text-warning">
@@ -349,7 +369,13 @@ export default function ProjectWebhooksPage() {
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={testMutation.isPending || !enabled}
+                      disabled={
+                        testMutation.isPending ||
+                        saveMutation.isPending ||
+                        !webhookQuery.data.enabled ||
+                        url !== webhookQuery.data.url ||
+                        enabled !== webhookQuery.data.enabled
+                      }
                       onClick={() => testMutation.mutate()}
                     >
                       {testMutation.isPending
@@ -358,6 +384,10 @@ export default function ProjectWebhooksPage() {
                     </Button>
                   ) : null}
                 </div>
+                {webhookQuery.data &&
+                (url !== webhookQuery.data.url || enabled !== webhookQuery.data.enabled) ? (
+                  <p className="text-xs text-muted">{t('webhooks.saveBeforeTest')}</p>
+                ) : null}
               </form>
             </div>
 
@@ -413,6 +443,38 @@ export default function ProjectWebhooksPage() {
               </p>
             </div>
             <div className="p-4">
+              {webhookQuery.data ? (
+                <div className="mb-4 flex flex-wrap items-end gap-3">
+                  <div className="grid gap-1">
+                    <Label htmlFor="deliveryStatus">{t('webhooks.colStatus')}</Label>
+                    <select
+                      id="deliveryStatus"
+                      className="rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-foreground"
+                      value={deliveryFilter}
+                      onChange={(event) => setDeliveryFilter(event.target.value)}
+                    >
+                      <option value="ALL">{t('webhooks.statusAll')}</option>
+                      <option value="FAILED">{t('webhooks.statusFailed')}</option>
+                      <option value="DELIVERED">{t('webhooks.statusDelivered')}</option>
+                      <option value="PENDING">{t('webhooks.statusPending')}</option>
+                    </select>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={deliveriesQuery.isFetching || testMutation.isPending}
+                    onClick={() => void deliveriesQuery.refetch()}
+                  >
+                    {t('webhooks.refreshHistory')}
+                  </Button>
+                </div>
+              ) : null}
+              {deliveriesQuery.isError ? (
+                <p role="alert" className="mb-3 text-sm text-danger">
+                  {t('webhooks.historyFailed')}
+                </p>
+              ) : null}
               {deliveriesQuery.isLoading ? (
                 <p className="text-sm text-muted">{t('webhooks.historyLoading')}</p>
               ) : null}
@@ -420,7 +482,10 @@ export default function ProjectWebhooksPage() {
               deliveriesQuery.data.length === 0 ? (
                 <p className="text-sm text-muted">{t('webhooks.historyEmpty')}</p>
               ) : null}
-              {deliveriesQuery.data && deliveriesQuery.data.length > 0 ? (
+              {deliveriesQuery.data && deliveriesQuery.data.length > 0 && deliveryRows.length === 0 ? (
+                <p role="status" className="text-sm text-muted">{t('webhooks.historyNoMatch')}</p>
+              ) : null}
+              {webhookQuery.data && deliveryRows.length > 0 ? (
                 <div className="overflow-x-auto">
                   <Table>
                     <TableHeader>
@@ -429,10 +494,16 @@ export default function ProjectWebhooksPage() {
                           {t('webhooks.colWhen')}
                         </TableHead>
                         <TableHead className="h-9 text-xs">
+                          {t('webhooks.colEvent')}
+                        </TableHead>
+                        <TableHead className="h-9 text-xs">
                           {t('webhooks.colStatus')}
                         </TableHead>
                         <TableHead className="h-9 text-xs">
                           {t('webhooks.colHttp')}
+                        </TableHead>
+                        <TableHead className="h-9 text-xs">
+                          {t('webhooks.colDuration')}
                         </TableHead>
                         <TableHead className="h-9 text-xs">
                           {t('webhooks.colAttempt')}
@@ -446,26 +517,38 @@ export default function ProjectWebhooksPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {deliveriesQuery.data.map((attempt) => (
+                      {deliveryRows.map((attempt) => (
                         <TableRow key={attempt.id} className="text-xs">
                           <TableCell className="whitespace-nowrap py-2">
-                            {new Date(attempt.createdAt).toLocaleString()}
+                            {formatDate(attempt.createdAt)}
                           </TableCell>
-                          <TableCell className="py-2">
-                            {attempt.status === 'DELIVERED'
-                              ? t('webhooks.statusDelivered')
-                              : attempt.status === 'FAILED'
-                                ? t('webhooks.statusFailed')
-                                : t('webhooks.statusPending')}
+                          <TableCell className="whitespace-nowrap py-2">
+                            {Object.hasOwn(DELIVERY_EVENTS, attempt.category)
+                              ? t(DELIVERY_EVENTS[attempt.category as keyof typeof DELIVERY_EVENTS])
+                              : attempt.category}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap py-2">
+                            <Badge variant={attempt.status === 'DELIVERED' ? 'success' : attempt.status === 'FAILED' ? 'danger' : 'warning'}>
+                              {attempt.status === 'DELIVERED'
+                                ? t('webhooks.statusDelivered')
+                                : attempt.status === 'FAILED'
+                                  ? t('webhooks.statusFailed')
+                                  : t('webhooks.statusPending')}
+                            </Badge>
                           </TableCell>
                           <TableCell className="py-2 ltr-isolate">
                             {attempt.httpStatus ?? '—'}
                           </TableCell>
                           <TableCell className="py-2 ltr-isolate">
-                            {attempt.attemptNumber}
+                            {attempt.durationMs === null
+                              ? '—'
+                              : t('webhooks.durationMs', { duration: formatNumber(attempt.durationMs) })}
+                          </TableCell>
+                          <TableCell className="py-2 ltr-isolate">
+                            {formatNumber(attempt.attemptNumber)}
                           </TableCell>
                           <TableCell className="py-2">
-                            {attempt.retryOutcome === 'SCHEDULED'
+                            {attempt.category === 'WEBHOOK_TEST' ? t('webhooks.retryNone') : attempt.retryOutcome === 'SCHEDULED'
                               ? t('webhooks.retryScheduled')
                               : attempt.retryOutcome === 'EXHAUSTED'
                                 ? t('webhooks.retryExhausted')
@@ -524,7 +607,7 @@ export default function ProjectWebhooksPage() {
         }
       >
         {error && confirmRotateOpen ? (
-          <p className="text-sm text-danger">{error}</p>
+          <p role="alert" className="text-sm text-danger">{error}</p>
         ) : null}
       </Dialog>
 
@@ -565,7 +648,7 @@ export default function ProjectWebhooksPage() {
         }
       >
         {error && confirmDeleteOpen ? (
-          <p className="text-sm text-danger">{error}</p>
+          <p role="alert" className="text-sm text-danger">{error}</p>
         ) : null}
       </Dialog>
     </div>
