@@ -1,10 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { ScrollText } from 'lucide-react';
 import { getOrganization, listAuditLogs } from '@/features/organizations/api';
+import { buildAuditDateRange, type AuditDateBounds } from '@/features/organizations/audit-date-range';
 import {
   auditActionLabel,
   auditActionOptions,
@@ -14,6 +15,7 @@ import {
 import { OrgRouteBreadcrumb } from '@/components/layout/org-route-breadcrumb';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PageHeader } from '@/components/ui/page-header';
 import { Select } from '@/components/ui/select';
@@ -34,6 +36,10 @@ export default function OrganizationAuditPage() {
   const [page, setPage] = useState(1);
   const [action, setAction] = useState('');
   const [entityType, setEntityType] = useState('');
+  const [draft, setDraft] = useState({ from: '', through: '' });
+  const [applied, setApplied] = useState<AuditDateBounds & { fromDay?: string; throughDay?: string }>({});
+  const [dateError, setDateError] = useState(false);
+  const { from, to } = applied;
   const actionOptions = useMemo(() => auditActionOptions(t), [t]);
   const entityOptions = useMemo(() => auditEntityOptions(t), [t]);
 
@@ -42,16 +48,19 @@ export default function OrganizationAuditPage() {
     queryFn: () => getOrganization(orgId),
   });
 
+  const canView = orgQuery.data?.role === 'OWNER' || orgQuery.data?.role === 'ADMIN';
   const auditQuery = useQuery({
-    queryKey: ['audit', orgId, page, action, entityType],
+    queryKey: ['audit', orgId, page, action, entityType, from, to],
     queryFn: () =>
       listAuditLogs(orgId, {
         page,
         pageSize: 20,
         action: action || undefined,
         entityType: entityType || undefined,
+        from,
+        to,
       }),
-    enabled: Boolean(orgQuery.data),
+    enabled: canView,
   });
 
   if (orgQuery.isLoading) {
@@ -61,13 +70,28 @@ export default function OrganizationAuditPage() {
     return <p className="text-danger">{t('organization.unavailable')}</p>;
   }
 
-  const canView =
-    orgQuery.data.role === 'OWNER' || orgQuery.data.role === 'ADMIN';
   if (!canView) {
     return <p className="text-danger">{t('organization.unavailable')}</p>;
   }
 
+  function applyDates(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const bounds = buildAuditDateRange(draft.from, draft.through);
+    setDateError(bounds === null);
+    if (!bounds) return;
+    setApplied({ ...bounds, fromDay: draft.from, throughDay: draft.through });
+    setPage(1);
+  }
+
+  function clearDates() {
+    setDraft({ from: '', through: '' });
+    setApplied({});
+    setDateError(false);
+    setPage(1);
+  }
+
   const items = auditQuery.data?.items ?? [];
+  const filtered = Boolean(action || entityType || from || to);
   const showEmpty =
     auditQuery.isSuccess && items.length === 0 && !auditQuery.isFetching;
 
@@ -132,17 +156,75 @@ export default function OrganizationAuditPage() {
               </Select>
             </div>
           </div>
+          <form onSubmit={applyDates} aria-describedby="audit-dates-hint" className="mt-3 space-y-2">
+            <div className="grid min-w-0 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="audit-from" className="text-xs">{t('audit.filterFrom')}</Label>
+                <Input
+                  id="audit-from"
+                  type="date"
+                  dir="ltr"
+                  value={draft.from}
+                  aria-invalid={dateError}
+                  aria-describedby={dateError ? 'audit-dates-hint audit-dates-error' : 'audit-dates-hint'}
+                  onChange={(event) => {
+                    setDateError(false);
+                    setDraft((current) => ({ ...current, from: event.target.value }));
+                  }}
+                />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="audit-through" className="text-xs">{t('audit.filterThrough')}</Label>
+                <Input
+                  id="audit-through"
+                  type="date"
+                  dir="ltr"
+                  value={draft.through}
+                  aria-invalid={dateError}
+                  aria-describedby={dateError ? 'audit-dates-hint audit-dates-error' : 'audit-dates-hint'}
+                  onChange={(event) => {
+                    setDateError(false);
+                    setDraft((current) => ({ ...current, through: event.target.value }));
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" size="sm">{t('audit.applyDates')}</Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={clearDates}
+                  disabled={!draft.from && !draft.through && !from && !to}
+                >
+                  {t('audit.clearDates')}
+                </Button>
+              </div>
+            </div>
+            <p id="audit-dates-hint" className="text-xs text-muted">{t('audit.dateHint')}</p>
+            {dateError ? (
+              <p id="audit-dates-error" role="alert" className="text-xs text-danger">{t('audit.dateInvalid')}</p>
+            ) : null}
+            {from || to ? (
+              <p role="status" className="text-xs text-muted">
+                {t('audit.appliedDates', {
+                  from: applied.fromDay ? `\u2066${applied.fromDay}\u2069` : t('audit.noDateLimit'),
+                  through: applied.throughDay ? `\u2066${applied.throughDay}\u2069` : t('audit.noDateLimit'),
+                })}
+              </p>
+            ) : null}
+          </form>
         </div>
 
-        <div className="p-4">
+        <div className="p-4" aria-busy={auditQuery.isFetching}>
           {auditQuery.isLoading ? (
-            <p className="text-sm text-muted">{t('audit.loading')}</p>
+            <p role="status" className="text-sm text-muted">{t('audit.loading')}</p>
           ) : null}
           {auditQuery.isError ? (
-            <p className="text-sm text-danger">{t('audit.loadFailed')}</p>
+            <p role="alert" className="text-sm text-danger">{t('audit.loadFailed')}</p>
           ) : null}
           {showEmpty ? (
-            <EmptyState icon={ScrollText} title={t('audit.empty')} />
+            <EmptyState icon={ScrollText} title={t(filtered ? 'audit.noMatches' : 'audit.empty')} />
           ) : null}
 
           {items.length > 0 ? (
