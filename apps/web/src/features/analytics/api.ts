@@ -87,6 +87,8 @@ export function fetchTopUpstreams(
       name: string;
       slug: string | null;
       requests: number;
+      upstreamErrors?: number;
+      p95LatencyMs?: number | null;
     }>;
   }>(
     `/v1/organizations/${orgId}/projects/${projectId}/analytics/top-upstreams?${rangeQuery(range)}`,
