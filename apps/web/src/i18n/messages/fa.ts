@@ -875,6 +875,13 @@ export const fa = {
     pickerTitle: 'انتخاب پروژه',
     pickerBody:
       'تحلیل‌ها در سطح پروژه هستند. یک پروژه سازمانی را برای فضای مانیتورینگ انتخاب کنید.',
+    copyViewLink: 'کپی پیوند نما',
+    viewLinkHint: 'شامل این پروژه و بازه زمانی است. برای مشاهده، دسترسی لازم است.',
+    viewLinkCopied: 'پیوند نما کپی شد.',
+    viewLinkCopying: 'در حال کپی پیوند نما…',
+    viewLinkManual: 'کپی خودکار ممکن نبود. پیوند انتخاب‌شده را کپی کنید.',
+    viewLinkField: 'پیوند نمای پایش',
+    viewLinkUnavailable: 'ایجاد پیوند برای این نما ممکن نبود.',
     loading: 'در حال بارگذاری تحلیل‌ها…',
     unavailable: 'تحلیل برای این پروژه در دسترس نیست.',
     schemaMissing:
