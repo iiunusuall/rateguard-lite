@@ -2253,6 +2253,42 @@ it('retries idempotent upstream 503s with per-upstream circuit isolation', async
       expect(JSON.stringify(audit.body)).not.toContain('inviteUrl');
       expect(JSON.stringify(audit.body)).not.toContain('tokenHash');
 
+      const from = '2026-01-10T00:00:00.000Z';
+      const to = '2026-01-11T00:00:00.000Z';
+      const action = 'DATE_FILTER_FIXTURE';
+      const addAudit = (suffix: string, createdAt: string, organizationId = orgId) => ({
+        id: `${orgId}-audit-range-${suffix}`,
+        organizationId,
+        action,
+        entityType: 'Organization',
+        createdAt: new Date(createdAt),
+      });
+      const first = addAudit('a', from);
+      const second = addAudit('b', from);
+      await prisma.auditLog.createMany({
+        data: [
+          first,
+          second,
+          addAudit('before', '2026-01-09T23:59:59.999Z'),
+          addAudit('at-end', to),
+          addAudit('other-org', from, otherOrgId),
+          { ...addAudit('other-entity', from), entityType: 'Project' },
+        ],
+      });
+      const range = new URLSearchParams({ from, to, action, entityType: 'Organization' });
+      const auditRange = (query: string) => request(app.getHttpServer())
+        .get(`/v1/organizations/${orgId}/audit-logs?${query}`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      const filtered = await auditRange(`${range}&pageSize=1`);
+      const filteredPage2 = await auditRange(`${range}&page=2&pageSize=1`);
+      expect(filtered.status).toBe(200);
+      expect(filtered.body).toMatchObject({ total: 2, items: [{ id: second.id }] });
+      expect(filteredPage2.status).toBe(200);
+      expect(filteredPage2.body).toMatchObject({ total: 2, items: [{ id: first.id }] });
+      const malformed = new URLSearchParams({ from: '2026-02-30T00:00:00.000Z' });
+      expect((await auditRange(malformed.toString())).status).toBe(400);
+      expect((await auditRange(`${range}&from=${encodeURIComponent(from)}`)).status).toBe(400);
+
       const removeMemberRes = await request(app.getHttpServer())
         .delete(`/v1/organizations/${orgId}/members/${inviteeMembership!.id}`)
         .set('Authorization', `Bearer ${ownerToken}`);

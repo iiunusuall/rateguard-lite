@@ -142,6 +142,8 @@ export function listAuditLogs(
     pageSize?: number;
     action?: string;
     entityType?: string;
+    from?: string;
+    to?: string;
   } = {},
 ) {
   const query = new URLSearchParams();
@@ -149,6 +151,8 @@ export function listAuditLogs(
   if (params.pageSize) query.set('pageSize', String(params.pageSize));
   if (params.action) query.set('action', params.action);
   if (params.entityType) query.set('entityType', params.entityType);
+  if (params.from) query.set('from', params.from);
+  if (params.to) query.set('to', params.to);
   const qs = query.toString();
   return apiFetch<PaginatedAuditLogsDto>(
     `/v1/organizations/${orgId}/audit-logs${qs ? `?${qs}` : ''}`,
