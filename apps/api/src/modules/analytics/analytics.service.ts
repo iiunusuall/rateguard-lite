@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { GatewayEventCategory, Prisma } from '@prisma/client';
+import type { AnalyticsEndpointAggregate, AnalyticsEndpointSort, AnalyticsEndpointsPage } from '@rateguard/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isAnalyticsSchemaReady } from './analytics-schema';
 import {
@@ -20,6 +21,36 @@ export type AnalyticsRange = {
 };
 
 export type AnalyticsExportFormat = 'csv' | 'json';
+
+const endpointOrder = {
+  requests: Prisma.sql`total DESC, method ASC, path ASC`,
+  failures: Prisma.sql`failed DESC, total DESC, method ASC, path ASC`,
+  p95: Prisma.sql`p95_ms DESC NULLS LAST, total DESC, method ASC, path ASC`,
+} satisfies Record<AnalyticsEndpointSort, Prisma.Sql>;
+
+type EndpointAggregateRow = {
+  method: string;
+  path: string;
+  total: number;
+  successful: number;
+  failed: number;
+  rate_limited: number;
+  avg_ms: number | null;
+  p95_ms: number | null;
+};
+
+function toEndpointAggregate(row: EndpointAggregateRow): AnalyticsEndpointAggregate {
+  return {
+    method: row.method,
+    path: row.path,
+    total: row.total,
+    successful: row.successful,
+    failed: row.failed,
+    rateLimited: row.rate_limited,
+    averageLatencyMs: roundLatencyMs(row.avg_ms),
+    p95LatencyMs: roundLatencyMs(row.p95_ms),
+  };
+}
 
 @Injectable()
 export class AnalyticsService {
@@ -431,43 +462,34 @@ export class AnalyticsService {
     range: AnalyticsRange,
     page = 1,
     pageSize = 20,
-  ) {
+    sortBy: string = 'requests',
+  ): Promise<AnalyticsEndpointsPage> {
     await this.assertReadyAndProject(orgId, projectId);
     const take = this.parsePageSize(pageSize);
     const currentPage = this.parsePage(page);
     const skip = (currentPage - 1) * take;
+    if (sortBy !== 'requests' && sortBy !== 'failures' && sortBy !== 'p95') {
+      throw new BadRequestException('sortBy must be requests, failures, or p95');
+    }
+    const order = endpointOrder[sortBy];
 
-    const [countRows, rows] = await Promise.all([
-      this.prisma.$queryRaw<Array<{ total: bigint }>>`
-        SELECT COUNT(*)::bigint AS total
-        FROM (
-          SELECT 1
-          FROM "GatewayRequestEvent"
-          WHERE "projectId" = ${projectId}
-            AND "createdAt" >= ${range.from}
-            AND "createdAt" <= ${range.to}
-          GROUP BY method, path
-        ) AS endpoint_groups
-      `,
-      this.prisma.$queryRaw<
-        Array<{
-          method: string;
-          path: string;
-          total: bigint;
-          successful: bigint;
-          failed: bigint;
-          rate_limited: bigint;
-          avg_ms: number | null;
-          p95_ms: number | null;
-        }>
-      >`
+    // Every result uses one database snapshot. The total and traffic leader
+    // are selected independently of the page, including for an empty slice.
+    const [result] = await this.prisma.$queryRaw<
+      Array<{
+        total: bigint;
+        items: EndpointAggregateRow[];
+        most_requested: EndpointAggregateRow | null;
+      }>
+    >(Prisma.sql`
+      WITH endpoint_groups AS (
         SELECT
           method,
           path,
-          COUNT(*)::bigint AS total,
-          COUNT(*) FILTER (WHERE category = 'SUCCESS')::bigint AS successful,
-          COUNT(*) FILTER (WHERE category <> 'SUCCESS')::bigint AS failed,
-          COUNT(*) FILTER (WHERE category = 'RATE_LIMITED')::bigint AS rate_limited,
+          COUNT(*) AS total,
+          COUNT(*) FILTER (WHERE category = 'SUCCESS') AS successful,
+          COUNT(*) FILTER (WHERE category <> 'SUCCESS') AS failed,
+          COUNT(*) FILTER (WHERE category = 'RATE_LIMITED') AS rate_limited,
           AVG("latencyMs")::float AS avg_ms,
           percentile_cont(0.95) WITHIN GROUP (ORDER BY "latencyMs")::float AS p95_ms
         FROM "GatewayRequestEvent"
@@ -475,27 +497,35 @@ export class AnalyticsService {
           AND "createdAt" >= ${range.from}
           AND "createdAt" <= ${range.to}
         GROUP BY method, path
-        ORDER BY total DESC, method ASC, path ASC
-        LIMIT ${take}
-        OFFSET ${skip}
-      `,
-    ]);
+      ),
+      page_rows AS (
+        SELECT * FROM endpoint_groups
+        ORDER BY ${order}
+        LIMIT ${take} OFFSET ${skip}
+      )
+      SELECT
+        (SELECT COUNT(*) FROM endpoint_groups) AS total,
+        COALESCE(
+          (SELECT json_agg(page_rows ORDER BY ${order}) FROM page_rows),
+          '[]'::json
+        ) AS items,
+        (
+          SELECT row_to_json(endpoint_groups)
+          FROM endpoint_groups
+          ORDER BY ${endpointOrder.requests}
+          LIMIT 1
+        ) AS most_requested
+    `);
 
     return {
       range: { from: range.from.toISOString(), to: range.to.toISOString() },
       page: currentPage,
       pageSize: take,
-      total: Number(countRows[0]?.total ?? 0),
-      items: rows.map((row) => ({
-        method: row.method,
-        path: row.path,
-        total: Number(row.total),
-        successful: Number(row.successful),
-        failed: Number(row.failed),
-        rateLimited: Number(row.rate_limited),
-        averageLatencyMs: roundLatencyMs(row.avg_ms),
-        p95LatencyMs: roundLatencyMs(row.p95_ms),
-      })),
+      total: Number(result?.total ?? 0),
+      items: (result?.items ?? []).map(toEndpointAggregate),
+      mostRequestedEndpoint: result?.most_requested
+        ? toEndpointAggregate(result.most_requested)
+        : null,
     };
   }
 

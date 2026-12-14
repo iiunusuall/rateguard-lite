@@ -380,41 +380,38 @@ describe('AnalyticsService', () => {
     ]);
   });
 
-  it('aggregates endpoints with pagination bounds', async () => {
-    const prisma = readyPrisma({
-      $queryRaw: jest
-        .fn()
-        .mockResolvedValueOnce([{ total: 2n }])
-        .mockResolvedValueOnce([
-          {
-            method: 'GET',
-            path: '/v1/a',
-            total: 10n,
-            successful: 8n,
-            failed: 2n,
-            rate_limited: 1n,
-            avg_ms: 12.2,
-            p95_ms: 40.6,
-          },
-        ]),
-    });
+  it('maps endpoint page rows and independent summary from one statement', async () => {
+    const row = {
+      method: 'GET', path: '/page-item', total: 10, successful: 8,
+      failed: 2, rate_limited: 1, avg_ms: 12.2, p95_ms: 40.6,
+    };
+    const queryRaw = jest.fn().mockResolvedValue([{
+      total: 2n,
+      items: [row],
+      most_requested: { ...row, path: '/leader', total: 12, avg_ms: 0, p95_ms: null },
+    }]);
+    const prisma = readyPrisma({ $queryRaw: queryRaw });
     const service = new AnalyticsService(prisma as unknown as PrismaService);
-    const result = await service.endpoints('org', 'proj', range, 1, 20);
-    expect(result.total).toBe(2);
-    expect(result.page).toBe(1);
-    expect(result.pageSize).toBe(20);
-    expect(result.items).toEqual([
-      {
-        method: 'GET',
-        path: '/v1/a',
-        total: 10,
-        successful: 8,
-        failed: 2,
-        rateLimited: 1,
-        averageLatencyMs: 12,
-        p95LatencyMs: 41,
-      },
-    ]);
+    const result = await service.endpoints('org', 'proj', range, 2, 1, 'p95');
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(queryRaw.mock.calls[0][0].text).toContain('p95_ms DESC NULLS LAST');
+    expect(result).toMatchObject({
+      total: 2, page: 2, pageSize: 1,
+      items: [{
+        method: 'GET', path: '/page-item', total: 10, successful: 8,
+        failed: 2, rateLimited: 1, averageLatencyMs: 12, p95LatencyMs: 41,
+      }],
+      mostRequestedEndpoint: { path: '/leader', total: 12, averageLatencyMs: 0, p95LatencyMs: null },
+    });
+  });
+
+  it('rejects unsupported endpoint sorting', async () => {
+    const queryRaw = jest.fn();
+    const prisma = readyPrisma({ $queryRaw: queryRaw });
+    const service = new AnalyticsService(prisma as unknown as PrismaService);
+    await expect(service.endpoints('org', 'proj', range, 1, 20, 'latency'))
+      .rejects.toThrow(BadRequestException);
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it('rejects invalid pagination query parameters', () => {
