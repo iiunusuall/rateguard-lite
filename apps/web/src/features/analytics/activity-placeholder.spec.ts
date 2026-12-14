@@ -91,6 +91,19 @@ describe('keepActivityPlaceholder (RG-2026-09)', () => {
     ).toBeUndefined();
   });
 
+  it('never retains rows from a different response status', () => {
+    const scope = {
+      previousData: pageA,
+      previousQueryKey: ['analytics', 'activity', 'org-1', 'proj-1', '24h', 1, '429'],
+      orgId: 'org-1',
+      projectId: 'proj-1',
+      range: '24h',
+    };
+    expect(keepActivityPlaceholder({ ...scope, status: '429' })).toBe(pageA);
+    expect(keepActivityPlaceholder({ ...scope, status: '5xx' })).toBeUndefined();
+    expect(keepActivityPlaceholder(scope)).toBeUndefined();
+  });
+
   it('returns undefined with no previous data (initial / empty loading path)', () => {
     expect(
       keepActivityPlaceholder({

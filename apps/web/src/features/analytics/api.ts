@@ -106,11 +106,14 @@ export function fetchUtilization(
   );
 }
 
+export type ActivityStatus = '2xx' | '4xx' | '5xx' | '429';
+
 export function fetchActivity(
   orgId: string,
   projectId: string,
   range: AnalyticsRangePreset,
   page = 1,
+  status?: ActivityStatus,
 ) {
   return apiFetch<{
     page: number;
@@ -118,7 +121,7 @@ export function fetchActivity(
     total: number;
     items: AnalyticsActivityItem[];
   }>(
-    `/v1/organizations/${orgId}/projects/${projectId}/analytics/activity?${rangeQuery(range)}&page=${page}&pageSize=20`,
+    `/v1/organizations/${orgId}/projects/${projectId}/analytics/activity?${rangeQuery(range)}&page=${page}&pageSize=20${status ? `&status=${encodeURIComponent(status)}` : ''}`,
   );
 }
 
