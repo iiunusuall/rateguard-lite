@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { AnalyticsEndpointSort } from '@rateguard/shared';
 import {
   AnalyticsSectionShell,
   AnalyticsWorkspaceProvider,
@@ -22,6 +23,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError } from '@/lib/api';
 import { useI18n } from '@/i18n/provider';
@@ -39,12 +42,17 @@ function EndpointsContent() {
   const { t, formatNumber } = useI18n();
   const { orgId, projectId, range, analyticsAllowed, contextReady } =
     useAnalyticsSectionContext();
-  const [page, setPage] = useState(1);
+  const [sortBy, setSortBy] = useState<AnalyticsEndpointSort>('requests');
+  const scope = JSON.stringify([orgId, projectId, range, sortBy]);
+  const [cursor, setCursor] = useState({ scope, page: 1 });
+  // Derive page 1 synchronously on context changes, before issuing a query.
+  const page = cursor.scope === scope ? cursor.page : 1;
   const pageSize = 20;
+  const queryScope = ['analytics', 'endpoints', orgId, projectId, range] as const;
 
   useEffect(() => {
-    setPage(1);
-  }, [orgId, projectId, range]);
+    setCursor((current) => current.scope === scope ? current : { scope, page: 1 });
+  }, [scope]);
 
   const statusQuery = useQuery({
     queryKey: ['analytics', 'status', orgId, projectId, range],
@@ -52,10 +60,16 @@ function EndpointsContent() {
     enabled: contextReady && analyticsAllowed,
   });
   const endpointsQuery = useQuery({
-    queryKey: ['analytics', 'endpoints', orgId, projectId, range, page, pageSize],
+    queryKey: [...queryScope, sortBy, page, pageSize],
     queryFn: () =>
-      fetchEndpointAggregates(orgId, projectId, range, page, pageSize),
+      fetchEndpointAggregates(orgId, projectId, range, page, pageSize, sortBy),
     enabled: contextReady && analyticsAllowed,
+    // Preserve only same-scope metadata during a sort/page change. Rendering
+    // below withholds placeholder rows so stale results never look current.
+    placeholderData: (previous, previousQuery) =>
+      queryScope.every((part, index) => previousQuery?.queryKey[index] === part)
+        ? previous
+        : undefined,
   });
 
   const schemaMissing =
@@ -65,11 +79,18 @@ function EndpointsContent() {
     endpointsQuery.error instanceof ApiError &&
     endpointsQuery.error.status === 403;
 
-  const items = endpointsQuery.data?.items ?? [];
+  const items = endpointsQuery.isPlaceholderData ? [] : endpointsQuery.data?.items ?? [];
   const total = endpointsQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const loadingRows = endpointsQuery.isPlaceholderData || endpointsQuery.isPending;
   const ms = t('monitoring.ms');
-  const top = items[0];
+  const top = endpointsQuery.data?.mostRequestedEndpoint;
+
+  useEffect(() => {
+    if (endpointsQuery.isSuccess && !endpointsQuery.isPlaceholderData && page > totalPages) {
+      setCursor({ scope, page: totalPages });
+    }
+  }, [endpointsQuery.isSuccess, endpointsQuery.isPlaceholderData, page, scope, totalPages]);
 
   const retry = () => {
     void statusQuery.refetch();
@@ -96,8 +117,9 @@ function EndpointsContent() {
           value={formatNumber(total)}
         />
         <MetricCard
-          label={t('monitoring.topEndpoint')}
-          value={top ? `${top.method} ${top.path}` : '—'}
+          label={t('monitoring.mostRequestedEndpoint')}
+          value={top ? `\u2066${top.method} ${top.path}\u2069` : '—'}
+          className="break-all"
           hint={
             top
               ? t('monitoring.requestsCount').replace(
@@ -108,11 +130,11 @@ function EndpointsContent() {
           }
         />
         <MetricCard
-          label={t('monitoring.avgLatency')}
+          label={t('monitoring.mostRequestedAvgLatency')}
           value={formatLatency(top?.averageLatencyMs, formatNumber, ms)}
         />
         <MetricCard
-          label={t('monitoring.p95Latency')}
+          label={t('monitoring.mostRequestedP95Latency')}
           value={formatLatency(top?.p95LatencyMs, formatNumber, ms)}
         />
       </div>
@@ -148,6 +170,24 @@ function EndpointsContent() {
             <CardTitle className="text-sm">
               {t('monitoring.endpointsTableTitle')}
             </CardTitle>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="grid gap-1">
+                <Label htmlFor="endpoint-sort">{t('monitoring.endpointSort')}</Label>
+                <Select
+                  id="endpoint-sort"
+                  value={sortBy}
+                  onChange={(event) => {
+                    const value = event.target.value as AnalyticsEndpointSort;
+                    setSortBy(value);
+                    setCursor({ scope: JSON.stringify([orgId, projectId, range, value]), page: 1 });
+                  }}
+                >
+                  <option value="requests">{t('monitoring.endpointSortRequests')}</option>
+                  <option value="failures">{t('monitoring.endpointSortFailures')}</option>
+                  <option value="p95">{t('monitoring.endpointSortP95')}</option>
+                </Select>
+              </div>
+            </div>
             <p className="text-xs text-muted">
               {t('monitoring.page').replace('{page}', formatNumber(page))}
               {total > 0
@@ -155,8 +195,12 @@ function EndpointsContent() {
                 : ''}
             </p>
           </CardHeader>
-          <CardContent className="p-4 pt-0">
-            {items.length === 0 ? (
+          <CardContent className="p-4 pt-0" aria-busy={loadingRows}>
+            {loadingRows ? (
+              <p role="status" className="py-6 text-center text-sm text-muted">
+                {t('monitoring.endpointsLoading')}
+              </p>
+            ) : items.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted">
                 {t('monitoring.chartEmpty')}
               </p>
@@ -167,12 +211,18 @@ function EndpointsContent() {
                     <TableRow>
                       <TableHead>{t('monitoring.method')}</TableHead>
                       <TableHead>{t('monitoring.path')}</TableHead>
-                      <TableHead>{t('monitoring.requests')}</TableHead>
+                      <TableHead aria-sort={sortBy === 'requests' ? 'descending' : undefined}>
+                        {t('monitoring.requests')}
+                      </TableHead>
                       <TableHead>{t('monitoring.successful')}</TableHead>
-                      <TableHead>{t('monitoring.failed')}</TableHead>
+                      <TableHead aria-sort={sortBy === 'failures' ? 'descending' : undefined}>
+                        {t('monitoring.failed')}
+                      </TableHead>
                       <TableHead>{t('monitoring.rateLimited')}</TableHead>
                       <TableHead>{t('monitoring.avgLatency')}</TableHead>
-                      <TableHead>{t('monitoring.p95Latency')}</TableHead>
+                      <TableHead aria-sort={sortBy === 'p95' ? 'descending' : undefined}>
+                        {t('monitoring.p95Latency')}
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -223,7 +273,7 @@ function EndpointsContent() {
                   size="sm"
                   variant="secondary"
                   disabled={page <= 1 || endpointsQuery.isFetching}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  onClick={() => setCursor({ scope, page: Math.max(1, page - 1) })}
                 >
                   {t('monitoring.previous')}
                 </Button>
@@ -232,7 +282,7 @@ function EndpointsContent() {
                   variant="secondary"
                   disabled={page >= totalPages || endpointsQuery.isFetching}
                   onClick={() =>
-                    setPage((current) => Math.min(totalPages, current + 1))
+                    setCursor({ scope, page: Math.min(totalPages, page + 1) })
                   }
                 >
                   {t('monitoring.next')}
