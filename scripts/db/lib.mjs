@@ -318,6 +318,14 @@ async function removeRemote(container, remotePath) {
   await run('docker', ['exec', container, 'rm', '-f', remotePath]).catch(() => {});
 }
 
+function validateRetention(retain) {
+  const keep = Number(retain);
+  if (!Number.isInteger(keep) || keep < 1) {
+    throw new Error('Backup retention must be an integer greater than or equal to 1');
+  }
+  return keep;
+}
+
 /**
  * pg_dump -Fc inside the Compose Postgres container, then checksum and retain.
  * Retention runs only after the new dump is verified. Publication is an exclusive
@@ -336,6 +344,7 @@ export async function createBackup({
   const safeContainer = assertSafeContainer(container);
   const safeUser = assertSafeIdent(user, 'the PostgreSQL user');
   const safeDb = assertSafeDatabaseName(database);
+  const keep = validateRetention(retain);
   if (!DUMP_NAME.test(`rateguard-${stamp}.dump`)) {
     throw new Error('Refusing to use an unsafe backup timestamp');
   }
@@ -407,7 +416,7 @@ export async function createBackup({
   }
   await removeRemote(safeContainer, remote);
 
-  const retention = await applyRetention(dir, retain);
+  const retention = await applyRetention(dir, keep);
   const verified = await verifyBackupFile(finalPath);
   return {
     file: finalPath,
@@ -424,10 +433,7 @@ export async function createBackup({
  * a path that was replaced with a different file between listing and removal.
  */
 export async function applyRetention(backupDir, retain) {
-  const keep = Number(retain);
-  if (!Number.isInteger(keep) || keep < 1) {
-    throw new Error('Backup retention must be an integer greater than or equal to 1');
-  }
+  const keep = validateRetention(retain);
   const root = await realpath(assertBackupDir(backupDir));
   const names = await readdir(root);
   const valid = [];
