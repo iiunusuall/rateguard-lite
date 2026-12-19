@@ -2,7 +2,7 @@
 
 ## Tooling
 
-Prisma **7** is pinned via `npx prisma@7` in API scripts. Avoid unpinned Prisma 8 RC CLIs.
+Prisma **7** is pinned via `npx prisma@7` in host API scripts. Avoid unpinned Prisma 8 RC CLIs. The production API image installs the Prisma CLI locally; in-container migrate uses `npx --no-install prisma migrate deploy` and does not download the CLI at startup.
 
 ```bash
 npm run prisma:generate
@@ -33,7 +33,7 @@ Or against Compose networking (example one-off):
 ```bash
 docker compose run --rm --no-deps \
   -e PRISMA_MIGRATE_ON_START=false \
-  api sh -c "npx prisma@7 migrate deploy"
+  api sh -c "npx --no-install prisma migrate deploy"
 ```
 
 (Ensure `DATABASE_URL` / `API_DATABASE_URL` points at the target database.)

@@ -48,6 +48,10 @@ export type GatewayProxyResult = {
   latencyMs: number;
 };
 
+export type RequestWithResolvedUpstream = Request & {
+  resolvedUpstream?: Upstream;
+};
+
 @Injectable()
 export class GatewayService {
   private readonly logger = new Logger(GatewayService.name);
@@ -82,12 +86,16 @@ export class GatewayService {
     pathSuffix: string,
     request: Request,
   ): Promise<GatewayProxyResult> {
-    const upstream = await this.resolveActiveUpstream(
-      apiKey.projectId,
-      upstreamSlug,
-    );
+    const attached = (request as RequestWithResolvedUpstream).resolvedUpstream;
+    const upstream =
+      attached &&
+      attached.projectId === apiKey.projectId &&
+      attached.slug === upstreamSlug &&
+      attached.status === UpstreamStatus.ACTIVE
+        ? attached
+        : await this.resolveActiveUpstream(apiKey.projectId, upstreamSlug);
 
-    this.assertCircuitAllows(upstream.id);
+    this.assertCircuitNotOpen(upstream.id);
 
     const allowLoopback =
       this.config.get<boolean>('gateway.allowLoopback') === true;
@@ -127,6 +135,11 @@ export class GatewayService {
       this.resolveConfiguredAuthorization(upstream);
     const headers = buildUpstreamRequestHeaders(request.headers, {
       configuredAuthorization,
+      clientIp: typeof request.ip === 'string' ? request.ip : undefined,
+      forwardedProto:
+        typeof request.protocol === 'string' ? request.protocol : undefined,
+      forwardedHost:
+        typeof request.hostname === 'string' ? request.hostname : undefined,
     });
     const body = this.serializeBody(method, request);
     const timeoutMs = Math.min(
@@ -143,6 +156,7 @@ export class GatewayService {
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let probeSettled = false;
       try {
         const response = await pinnedHttpRequest(targetUrl, {
           method,
@@ -166,6 +180,7 @@ export class GatewayService {
           })
         ) {
           gatewayCircuitBreakers.recordFailure(upstream.id);
+          probeSettled = true;
           attempt += 1;
           await this.sleep(computeRetryDelayMs(attempt - 1, policy));
           continue;
@@ -176,6 +191,7 @@ export class GatewayService {
         } else {
           gatewayCircuitBreakers.recordSuccess(upstream.id);
         }
+        probeSettled = true;
 
         return {
           status,
@@ -189,10 +205,13 @@ export class GatewayService {
         };
       } catch (error: unknown) {
         if (error instanceof ResponseTooLargeError) {
+          gatewayCircuitBreakers.releaseProbe(upstream.id);
+          probeSettled = true;
           throw new BadGatewayException('Upstream response too large');
         }
 
         gatewayCircuitBreakers.recordFailure(upstream.id);
+        probeSettled = true;
 
         if (
           shouldRetryAttempt({
@@ -219,14 +238,28 @@ export class GatewayService {
         throw new ServiceUnavailableException('Upstream service unavailable');
       } finally {
         clearTimeout(timer);
+        if (!probeSettled) {
+          gatewayCircuitBreakers.releaseProbe(upstream.id);
+        }
       }
     }
+  }
+
+  private assertCircuitNotOpen(upstreamId: string): void {
+    if (gatewayCircuitBreakers.getState(upstreamId) !== 'OPEN') {
+      return;
+    }
+    this.throwCircuitOpen(upstreamId);
   }
 
   private assertCircuitAllows(upstreamId: string): void {
     if (gatewayCircuitBreakers.tryAcquire(upstreamId)) {
       return;
     }
+    this.throwCircuitOpen(upstreamId);
+  }
+
+  private throwCircuitOpen(upstreamId: string): never {
     const retryAfter = gatewayCircuitBreakers.retryAfterSeconds(upstreamId);
     throw new ServiceUnavailableException({
       statusCode: 503,
@@ -313,16 +346,20 @@ export class GatewayService {
     if (method === 'GET' || method === 'HEAD') {
       return undefined;
     }
-    const body: unknown = request.body;
+    const rawBody = (request as Request & { rawBody?: unknown }).rawBody;
+    const body: unknown = Buffer.isBuffer(rawBody) ? rawBody : request.body;
     if (body == null || body === '') {
       return undefined;
     }
     if (Buffer.isBuffer(body)) {
-      return body;
+      return body.length === 0 ? undefined : body;
     }
     if (typeof body === 'string') {
       return body;
     }
+    // Parsed objects are a last-resort fallback for tests that skip raw capture.
+    // Production gateway routes supply the original Buffer, so Content-Type
+    // and bytes stay aligned with the inbound request.
     if (typeof body === 'object') {
       return JSON.stringify(body);
     }

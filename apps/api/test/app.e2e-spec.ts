@@ -7,6 +7,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter';
+import { configureHttpBodyParsers } from '../src/config/http-body-parsers';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RedisService } from '../src/redis/redis.service';
 import { GENERIC_REGISTER_MESSAGE } from '../src/modules/auth/auth.service';
@@ -99,8 +100,9 @@ describe('RateGuard Lite (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication({ bodyParser: false });
     app.use(cookieParser());
+    configureHttpBodyParsers(app, 1024 * 1024);
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { INCR_WITH_TTL_LUA } from './incr-with-ttl.lua';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -65,12 +66,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async incrWithTtl(key: string, ttlSeconds: number): Promise<number> {
-    await this.ensureConnected();
-    const count = await this.client.incr(key);
-    if (count === 1) {
-      await this.client.expire(key, ttlSeconds);
-    }
-    return count;
+    const ttl = Math.max(1, Math.floor(ttlSeconds));
+    const count = await this.eval(INCR_WITH_TTL_LUA, [key], [ttl]);
+    return Number(count);
   }
 
   async get(key: string): Promise<string | null> {

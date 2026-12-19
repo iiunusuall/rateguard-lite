@@ -11,6 +11,7 @@ type BreakerEntry = {
   state: CircuitBreakerState;
   consecutiveFailures: number;
   openedAtMs: number | null;
+  probeInFlight: boolean;
 };
 
 const DEFAULTS: CircuitBreakerOptions = {
@@ -40,6 +41,13 @@ export class UpstreamCircuitBreakerRegistry {
     if (entry.state === 'OPEN') {
       return false;
     }
+    if (entry.state === 'HALF_OPEN') {
+      if (entry.probeInFlight) {
+        return false;
+      }
+      entry.probeInFlight = true;
+      return true;
+    }
     return true;
   }
 
@@ -48,10 +56,12 @@ export class UpstreamCircuitBreakerRegistry {
     entry.state = 'CLOSED';
     entry.consecutiveFailures = 0;
     entry.openedAtMs = null;
+    entry.probeInFlight = false;
   }
 
   recordFailure(upstreamId: string, nowMs = Date.now()): void {
     const entry = this.ensure(upstreamId);
+    entry.probeInFlight = false;
     if (entry.state === 'HALF_OPEN') {
       entry.state = 'OPEN';
       entry.openedAtMs = nowMs;
@@ -65,9 +75,21 @@ export class UpstreamCircuitBreakerRegistry {
     }
   }
 
+  /** Drop an in-flight HALF_OPEN probe without recording success or failure. */
+  releaseProbe(upstreamId: string): void {
+    const entry = this.breakers.get(upstreamId);
+    if (!entry) {
+      return;
+    }
+    entry.probeInFlight = false;
+  }
+
   /** Milliseconds until OPEN may become HALF_OPEN; 0 if not OPEN. */
   retryAfterSeconds(upstreamId: string, nowMs = Date.now()): number {
     const entry = this.ensure(upstreamId);
+    if (entry.state === 'HALF_OPEN' && entry.probeInFlight) {
+      return 1;
+    }
     if (entry.state !== 'OPEN' || entry.openedAtMs == null) {
       return 0;
     }
@@ -86,6 +108,7 @@ export class UpstreamCircuitBreakerRegistry {
         state: 'CLOSED',
         consecutiveFailures: 0,
         openedAtMs: null,
+        probeInFlight: false,
       };
       this.breakers.set(upstreamId, entry);
     }
@@ -98,6 +121,7 @@ export class UpstreamCircuitBreakerRegistry {
     }
     if (nowMs - entry.openedAtMs >= this.options.openMs) {
       entry.state = 'HALF_OPEN';
+      entry.probeInFlight = false;
     }
   }
 }

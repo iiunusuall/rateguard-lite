@@ -9,17 +9,19 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
-import { ApiKey, GatewayEventCategory } from '@prisma/client';
+import { ApiKey, GatewayEventCategory, UpstreamStatus } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
 import { ApiKeysService } from '../api-keys/api-keys.service';
 import { AnalyticsCollector } from '../analytics/analytics.collector';
 import {
   GatewayEndpointPathError,
   resolveEndpointPathForRequest,
 } from '../gateway/gateway-endpoint-path.util';
+import type { RequestWithResolvedUpstream } from '../gateway/gateway.service';
 import { RateLimitService } from './rate-limit.service';
 import { applyRateLimitHeaders } from './rate-limit-headers.util';
 
-type RequestWithApiKey = Request & { apiKey?: ApiKey };
+type RequestWithApiKey = RequestWithResolvedUpstream & { apiKey?: ApiKey };
 
 @Injectable()
 export class ApiKeyRateLimitGuard implements CanActivate {
@@ -27,6 +29,7 @@ export class ApiKeyRateLimitGuard implements CanActivate {
     private readonly apiKeysService: ApiKeysService,
     private readonly rateLimitService: RateLimitService,
     private readonly analyticsCollector: AnalyticsCollector,
+    private readonly prisma: PrismaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -56,6 +59,25 @@ export class ApiKeyRateLimitGuard implements CanActivate {
         });
       }
       throw new UnauthorizedException('Invalid or revoked API key');
+    }
+
+    const gatewaySlug = this.gatewayUpstreamSlug(request);
+    if (gatewaySlug) {
+      const upstream = await this.prisma.upstream.findFirst({
+        where: {
+          projectId: apiKey.projectId,
+          slug: gatewaySlug,
+          status: UpstreamStatus.ACTIVE,
+        },
+      });
+      if (!upstream) {
+        // Missing/inactive upstreams must not consume quota. The controller
+        // still returns 404 after authentication succeeds.
+        request.apiKey = apiKey;
+        this.apiKeysService.touchLastUsed(apiKey);
+        return true;
+      }
+      request.resolvedUpstream = upstream;
     }
 
     let decision;
@@ -117,6 +139,15 @@ export class ApiKeyRateLimitGuard implements CanActivate {
     request.apiKey = apiKey;
     this.apiKeysService.touchLastUsed(apiKey);
     return true;
+  }
+
+  private gatewayUpstreamSlug(request: Request): string | null {
+    const path = request.path || '';
+    if (path !== '/v1/gateway' && !path.startsWith('/v1/gateway/')) {
+      return null;
+    }
+    const slug = request.params?.upstreamSlug;
+    return typeof slug === 'string' && slug.trim() ? slug.trim() : null;
   }
 
   private extractApiKey(request: Request): string | null {

@@ -1,4 +1,5 @@
 import {
+  buildLegacyMultiWindowCounterKey,
   buildRedisCounterKey,
   epochFloorBucket,
   resolveRedisCounterKeyMode,
@@ -40,13 +41,19 @@ describe('redis-counter-key', () => {
     );
   });
 
-  it('builds multi-window keys for short/long/quota under rl:w', () => {
+  it('keeps short/long keys stable when extra windows force multi mode', () => {
     const now = 1_700_000_060;
     expect(buildRedisCounterKey(short, now, 'multi')).toBe(
-      `rl:w:short:key:key-1:60:${epochFloorBucket(now, 60)}`,
+      buildRedisCounterKey(short, now, 'dual-legacy'),
+    );
+    expect(buildRedisCounterKey(long, now, 'multi')).toBe(
+      buildRedisCounterKey(long, now, 'dual-legacy'),
     );
     expect(buildRedisCounterKey(quota, now, 'multi')).toBe(
       `rl:w:quota:key:key-1:86400:${epochFloorBucket(now, 86400)}`,
+    );
+    expect(buildLegacyMultiWindowCounterKey(short, now)).toBe(
+      `rl:w:short:key:key-1:60:${epochFloorBucket(now, 60)}`,
     );
   });
 });

@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import { RedisService } from '../../redis/redis.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ADOPT_LEGACY_COUNTER_LUA } from './adopt-legacy-counter.lua';
 import { FIXED_WINDOW_LUA } from './fixed-window.lua';
 import { MULTI_WINDOW_LUA } from './multi-window.lua';
 import {
@@ -41,7 +42,9 @@ import type {
   WindowUsage,
 } from './rate-limit.types';
 import {
+  buildLegacyMultiWindowCounterKey,
   buildRedisCounterKey,
+  isShortOrLongWindow,
   resolveRedisCounterKeyMode,
 } from './redis-counter-key';
 
@@ -393,6 +396,7 @@ export class RateLimitService {
     const nowSeconds = Math.floor(Date.now() / 1000);
     const windows = limits.windows;
     const mode = resolveRedisCounterKeyMode(windows);
+    await this.adoptLegacyShortLongCounters(windows, nowSeconds);
 
     if (mode === 'dual-legacy') {
       return this.consumeDualLegacy(limits, nowSeconds);
@@ -591,12 +595,12 @@ export class RateLimitService {
   > {
     const limits = await this.resolveEffectiveLimits(apiKey, context);
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const mode = resolveRedisCounterKeyMode(limits.windows);
 
     try {
+      await this.adoptLegacyShortLongCounters(limits.windows, nowSeconds);
       const usedCounts: number[] = [];
       for (const window of limits.windows) {
-        const key = buildRedisCounterKey(window, nowSeconds, mode);
+        const key = buildRedisCounterKey(window, nowSeconds);
         const raw = await this.redis.get(key);
         usedCounts.push(raw ? parseInt(raw, 10) : 0);
       }
@@ -629,6 +633,27 @@ export class RateLimitService {
       throw new ServiceUnavailableException(
         'Rate limiting temporarily unavailable. Try again later.',
       );
+    }
+  }
+
+  /**
+   * Preserve short/long enforcement for keys written under the historical
+   * rl:w: namespace when extra windows were enabled.
+   */
+  private async adoptLegacyShortLongCounters(
+    windows: RateLimitWindowSpec[],
+    nowSeconds: number,
+  ): Promise<void> {
+    for (const window of windows) {
+      if (!isShortOrLongWindow(window)) {
+        continue;
+      }
+      const canonical = buildRedisCounterKey(window, nowSeconds);
+      const legacy = buildLegacyMultiWindowCounterKey(window, nowSeconds);
+      if (!legacy) {
+        continue;
+      }
+      await this.redis.eval(ADOPT_LEGACY_COUNTER_LUA, [canonical, legacy], []);
     }
   }
 

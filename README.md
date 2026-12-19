@@ -162,7 +162,7 @@ cp .env.example .env
 Copy-Item .env.example .env
 ```
 
-Edit `.env`: set **`POSTGRES_PASSWORD`** (required by Compose — no weak default), `JWT_SECRET` (≥ 32 chars), and confirm `CORS_ORIGIN=http://localhost:3001`. Align `DATABASE_URL` credentials with `POSTGRES_*`.
+Edit `.env`: set **`POSTGRES_PASSWORD`** and **`REDIS_PASSWORD`** (required by Compose — no weak defaults), `JWT_SECRET` (≥ 32 chars), and confirm `CORS_ORIGIN=http://localhost:3001`. Align `DATABASE_URL` credentials with `POSTGRES_*` and put the Redis password in `REDIS_URL`.
 
 ### 2. Infrastructure
 
@@ -203,8 +203,9 @@ Critical variables:
 | Variable | Purpose |
 |----------|---------|
 | `POSTGRES_PASSWORD` | Required for Compose Postgres (no default) |
+| `REDIS_PASSWORD` | Required for Compose Redis AUTH (no default) |
 | `DATABASE_URL` | PostgreSQL (host-run API → `localhost`) |
-| `REDIS_URL` | Redis |
+| `REDIS_URL` | Redis; include the password when Compose AUTH is enabled |
 | `JWT_SECRET` | Session signing secret |
 | `CORS_ORIGIN` / `WEB_APP_URL` | Browser origin / invite & reset links |
 | `ENCRYPTION_KEY` | Encrypts webhook signing secrets and Upstream Bearer tokens. Optional until you store either. Must be 32-byte base64 or 64-char hex; a bad value fails startup. |
@@ -231,6 +232,21 @@ npm run prisma:deploy
 Cloning the repository does **not** change any database. Migration files (including Phase 7) are shipped in-tree; applying them is an explicit operator step (`prisma:deploy`). Until Phase 7 is applied on a given database, dual-window / legacy enforcement continues and advanced schema features stay unavailable.
 
 Do not reset databases that hold live data. The API container does **not** migrate on start by default (`PRISMA_MIGRATE_ON_START=false`). Docker networking: [docs/docker.md](docs/docker.md).
+
+## Backup, restore, and health
+
+Host CLI only (the dashboard does not restore databases):
+
+```bash
+npm run db:backup
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --dry-run
+npm run db:restore -- --file backups/rateguard-YYYYMMDDTHHMMSSZ.dump --confirm YOUR_DB
+```
+
+Dumps are written under `backups/`. Restore is destructive when `--replace-objects` is used. Details: [docs/database.md](docs/database.md).
+
+- Readiness: `GET /v1/health/ready` (`200` only when Postgres and Redis respond)
+- Summary: `GET /v1/health` (may be HTTP `200` with `"status":"degraded"`)
 
 ## Continuous integration
 

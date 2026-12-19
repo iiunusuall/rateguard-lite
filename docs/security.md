@@ -2,7 +2,7 @@
 
 ## Secrets
 
-- Store `JWT_SECRET`, database passwords, optional `ENCRYPTION_KEY`, and optional `SMTP_PASS` only in environment configuration.
+- Store `JWT_SECRET`, database passwords, `REDIS_PASSWORD`, optional `ENCRYPTION_KEY`, and optional `SMTP_PASS` only in environment configuration.
 - Never commit `.env`.
 - API responses and logs must not echo SMTP credentials, raw API keys, invitation tokens, password-reset tokens, or reset URLs.
 
@@ -65,7 +65,7 @@
 - TLS terminator in front of API and web
 - Strong unique `JWT_SECRET` and a separate `ENCRYPTION_KEY` before webhooks or Upstream Bearer tokens (32-byte base64 or 64-char hex; startup rejects a malformed value)
 - Explicit production `CORS_ORIGIN` (never `*`)
-- Restricted database and Redis network exposure
+- Restricted database and Redis network exposure; Compose publishes those ports on `127.0.0.1` only, and Redis requires AUTH
 - SMTP configured if production password-reset email delivery is required
 - Regular PostgreSQL backups (and escrow for `ENCRYPTION_KEY` if webhooks are used)
 - Apply Prisma migrations intentionally

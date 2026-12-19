@@ -23,7 +23,7 @@ Distinguish **required** steps from **optional features** before cutover.
 | PostgreSQL backup before migrate | Yes | — |
 | Read-only invitation duplicate preflight | Yes (before tip migration) | — |
 | Discrete `prisma migrate deploy` | Yes | Migrate-on-start (`PRISMA_MIGRATE_ON_START=true`) only for simple single-node acceptance |
-| `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL`, `CORS_ORIGIN`, `WEB_APP_URL` | Yes | — |
+| `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL`, `CORS_ORIGIN`, `WEB_APP_URL` | Yes | Compose also requires `POSTGRES_PASSWORD` and `REDIS_PASSWORD` |
 | Web browser API base (`NEXT_PUBLIC_API_URL` or same-origin `/v1`) | Yes (choose one topology) | Split-host absolute URL **or** reverse-proxy same-origin |
 | `ENCRYPTION_KEY` | Required before storing webhook secrets or Upstream Bearer tokens | Not required if those features stay unused |
 | `TRUST_PROXY` + `TRUSTED_PROXIES` | Required when the API sits behind a reverse proxy and you need true client IPs | Leave unset to use TCP peer address only |
@@ -132,7 +132,8 @@ Confirm on the **target** API/web hosts (values themselves stay private):
 - [ ] `NODE_ENV=production`
 - [ ] `JWT_SECRET` ≥ 32 characters, unique to this environment
 - [ ] `DATABASE_URL` points at the intended production database
-- [ ] `REDIS_URL` reachable (production rate limits fail closed on Redis outage)
+- [ ] `REDIS_URL` reachable and includes Redis AUTH when Compose Redis is used (production rate limits fail closed on Redis outage)
+- [ ] `REDIS_PASSWORD` set for Compose Redis
 - [ ] `CORS_ORIGIN` explicit allowlist (never `*`)
 - [ ] `WEB_APP_URL` trusted web origin for invite and password-reset links
 - [ ] Web topology chosen: same-origin reverse proxy (leave `NEXT_PUBLIC_API_URL` unset) **or** split hosts (`NEXT_PUBLIC_API_URL` = API origin and `CORS_ORIGIN` = web origin)
@@ -167,7 +168,7 @@ Compose-oriented one-off example:
 ```bash
 docker compose run --rm --no-deps \
   -e PRISMA_MIGRATE_ON_START=false \
-  api sh -c "npx prisma@7 migrate deploy"
+  api sh -c "npx --no-install prisma migrate deploy"
 ```
 
 3. Start or roll the API with `PRISMA_MIGRATE_ON_START` left **`false`**.
@@ -230,12 +231,13 @@ place.
 | Dependency | Check |
 |------------|--------|
 | PostgreSQL | `pg_isready` (or equivalent) against the target instance |
-| Redis | `redis-cli ping` (or equivalent) |
-| API | `GET /v1/health` — expect JSON `status: "ok"` with postgres and redis up |
+| Redis | Authenticated ping, for example `redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping` |
+| API readiness | `GET /v1/health/ready` — **200** only when Postgres and Redis both respond; **503** otherwise |
+| API summary | `GET /v1/health` — may return **HTTP 200** with JSON `status: "degraded"` when a dependency is down |
 
-Compose health wiring is described in [docker.md](docker.md). `/v1/health` can
-return **HTTP 200** with `status: "degraded"` when a dependency is down. Do not
-treat a listening process as ready unless the JSON `status` is `"ok"`.
+Compose health wiring is described in [docker.md](docker.md). Use
+`/v1/health/ready` for load balancers and container health checks. Do not treat
+a listening process, or a 200 from `/v1/health`, as readiness.
 
 Redis outage behavior in production: auth and gateway rate-limit paths fail
 **closed** (503). That is intentional; do not enable `RATE_LIMIT_FAIL_OPEN`.

@@ -7,6 +7,7 @@ import { RateLimitService } from './rate-limit.service';
 import { RedisService } from '../../redis/redis.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ApiKey, ApiKeyStatus, RateLimitRuleScope } from '@prisma/client';
+import { ADOPT_LEGACY_COUNTER_LUA } from './adopt-legacy-counter.lua';
 import { FIXED_WINDOW_LUA } from './fixed-window.lua';
 import { MULTI_WINDOW_LUA } from './multi-window.lua';
 import { resetPolicySchemaCacheForTests } from '../policies/policy-schema';
@@ -161,7 +162,9 @@ describe('RateLimitService', () => {
       expect.any(Array),
       expect.arrayContaining([expect.any(Number)]),
     );
-    const keys = redis.eval.mock.calls[0][1] as string[];
+    const keys = consumeEvalKeys(redis);
+    expect(keys.some((k) => k.includes('rl:s:key-1:'))).toBe(true);
+    expect(keys.some((k) => k.includes('rl:l:key-1:'))).toBe(true);
     expect(keys.some((k) => k.includes('burst'))).toBe(true);
     expect(keys.some((k) => k.includes('quota'))).toBe(true);
   });
@@ -315,7 +318,7 @@ describe('RateLimitService', () => {
       { method: 'GET', path: '/users/123', clientIp: '203.0.113.9' },
     );
     expect(matched.allowed).toBe(true);
-    const matchedKeys = redis.eval.mock.calls[0][1] as string[];
+    const matchedKeys = consumeEvalKeys(redis);
     expect(matchedKeys.some((k) => k.includes('rule:rule-ep'))).toBe(true);
 
     redis.eval.mockClear();
@@ -329,7 +332,7 @@ describe('RateLimitService', () => {
       },
     );
     expect(skipped.allowed).toBe(true);
-    const skippedKeys = redis.eval.mock.calls[0][1] as string[];
+    const skippedKeys = consumeEvalKeys(redis);
     expect(skippedKeys.some((k) => k.includes('rule:rule-ep'))).toBe(false);
 
     redis.eval.mockClear();
@@ -339,7 +342,7 @@ describe('RateLimitService', () => {
       { method: 'GET', path: '/orders/1', clientIp: '203.0.113.9' },
     );
     expect(other.allowed).toBe(true);
-    const otherKeys = redis.eval.mock.calls[0][1] as string[];
+    const otherKeys = consumeEvalKeys(redis);
     expect(otherKeys.some((k) => k.includes('rule:rule-ep'))).toBe(false);
 
     redis.eval.mockClear();
@@ -349,7 +352,7 @@ describe('RateLimitService', () => {
       { method: 'GET', path: '/users-admin', clientIp: '203.0.113.9' },
     );
     expect(adjacent.allowed).toBe(true);
-    const adjacentKeys = redis.eval.mock.calls[0][1] as string[];
+    const adjacentKeys = consumeEvalKeys(redis);
     expect(adjacentKeys.some((k) => k.includes('rule:rule-ep'))).toBe(false);
   });
 
@@ -402,17 +405,17 @@ describe('RateLimitService', () => {
         clientIp: '203.0.113.9',
       },
     );
-    const keys = redis.eval.mock.calls[0][1] as string[];
+    const keys = consumeEvalKeys(redis);
     expect(keys.some((k) => k.includes('rule:rule-key'))).toBe(true);
     expect(keys.some((k) => k.includes('rule:rule-user'))).toBe(true);
   });
 
-  it('peeks current usage without calling Lua/eval', async () => {
+  it('peeks current usage from stable short/long keys', async () => {
+    redis.eval.mockResolvedValue(0);
     redis.get.mockResolvedValueOnce('1').mockResolvedValueOnce('2');
 
     const usage = await service.peek(apiKey);
 
-    expect(redis.eval).not.toHaveBeenCalled();
     expect(usage.minuteUsed).toBe(1);
     expect(usage.dayUsed).toBe(2);
     expect(usage.minuteRemaining).toBe(1);
@@ -420,7 +423,7 @@ describe('RateLimitService', () => {
     expect(redis.get.mock.calls[1][0]).toContain('rl:l:key-1:');
   });
 
-  it('peeks multi-window short/long counters from rl:w keys (consume parity)', async () => {
+  it('peeks multi-window short/long counters from stable keys (consume parity)', async () => {
     resetPolicySchemaCacheForTests();
     resetAdvancedRateLimitSchemaCacheForTests();
     prisma.$queryRawUnsafe.mockResolvedValue([]);
@@ -439,9 +442,10 @@ describe('RateLimitService', () => {
       status: 'ACTIVE',
       isDefault: false,
     });
+    redis.eval.mockResolvedValue(0);
     redis.get.mockImplementation(async (key: string) => {
-      if (key.includes('rl:w:short:')) return '3';
-      if (key.includes('rl:w:long:')) return '7';
+      if (key.includes('rl:s:')) return '3';
+      if (key.includes('rl:l:')) return '7';
       if (key.includes('rl:w:burst:')) return '1';
       if (key.includes('rl:w:quota:')) return '40';
       return '0';
@@ -449,18 +453,15 @@ describe('RateLimitService', () => {
 
     const usage = await service.peek({ ...apiKey, policyId: 'pol-multi' });
 
-    expect(redis.eval).not.toHaveBeenCalled();
     expect(usage.minuteUsed).toBe(3);
     expect(usage.dayUsed).toBe(7);
     expect(usage.windows.find((w) => w.id === 'quota')?.used).toBe(40);
     expect(usage.windows.find((w) => w.id === 'burst')?.used).toBe(1);
     expect(
       redis.get.mock.calls.some((call) => String(call[0]).includes('rl:s:')),
-    ).toBe(false);
+    ).toBe(true);
     expect(
-      redis.get.mock.calls.some((call) =>
-        String(call[0]).includes('rl:w:short:'),
-      ),
+      redis.eval.mock.calls.some((call) => call[0] === ADOPT_LEGACY_COUNTER_LUA),
     ).toBe(true);
   });
 
@@ -482,7 +483,10 @@ describe('RateLimitService', () => {
     const limit = 3;
     let chain = Promise.resolve();
 
-    redis.eval.mockImplementation(async (_script, keys) => {
+    redis.eval.mockImplementation(async (script, keys) => {
+      if (script === ADOPT_LEGACY_COUNTER_LUA) {
+        return 0;
+      }
       const run = async () => {
         const minuteKey = keys[0];
         const dayKey = keys[1];
@@ -520,4 +524,95 @@ describe('RateLimitService', () => {
     expect(denied).toBe(10 - limit);
     expect(minuteUsed).toBe(limit);
   });
+
+  it('keeps dual-window denial after enabling an extra burst window', async () => {
+    resetPolicySchemaCacheForTests();
+    resetAdvancedRateLimitSchemaCacheForTests();
+    prisma.$queryRawUnsafe.mockResolvedValue([]);
+
+    const store = new Map<string, number>();
+    redis.eval.mockImplementation(async (script, keys, args) => {
+      if (script === ADOPT_LEGACY_COUNTER_LUA) {
+        const canonical = store.get(keys[0]) ?? 0;
+        const legacy = store.get(keys[1]) ?? 0;
+        if (legacy > canonical) {
+          store.set(keys[0], legacy);
+          return legacy;
+        }
+        return canonical;
+      }
+      if (script === FIXED_WINDOW_LUA) {
+        const minute = store.get(keys[0]) ?? 0;
+        const day = store.get(keys[1]) ?? 0;
+        if (minute >= Number(args[0])) {
+          return [0, minute, day, 'minute', 30];
+        }
+        if (day >= Number(args[1])) {
+          return [0, minute, day, 'day', 30];
+        }
+        store.set(keys[0], minute + 1);
+        store.set(keys[1], day + 1);
+        return [1, minute + 1, day + 1, '', 0];
+      }
+      const n = Number(args[0]);
+      const used = keys.map((key) => store.get(key) ?? 0);
+      for (let i = 0; i < n; i += 1) {
+        if (used[i] >= Number(args[i + 1])) {
+          return [0, i, 30, ...used];
+        }
+      }
+      for (let i = 0; i < n; i += 1) {
+        used[i] += 1;
+        store.set(keys[i], used[i]);
+      }
+      return [1, -1, 0, ...used];
+    });
+
+    prisma.rateLimitPolicy.findFirst.mockResolvedValue({
+      id: 'pol-dual',
+      projectId: 'project-1',
+      shortLimit: 2,
+      shortWindowSeconds: 60,
+      longLimit: 100,
+      longWindowSeconds: 3600,
+      extraWindows: [],
+      burstLimit: null,
+      burstWindowSeconds: null,
+      status: 'ACTIVE',
+      isDefault: false,
+    });
+
+    const boundKey = { ...apiKey, policyId: 'pol-dual' };
+    expect((await service.consume(boundKey)).allowed).toBe(true);
+    expect((await service.consume(boundKey)).allowed).toBe(true);
+    expect((await service.consume(boundKey)).allowed).toBe(false);
+
+    prisma.rateLimitPolicy.findFirst.mockResolvedValue({
+      id: 'pol-dual',
+      projectId: 'project-1',
+      shortLimit: 2,
+      shortWindowSeconds: 60,
+      longLimit: 100,
+      longWindowSeconds: 3600,
+      extraWindows: [],
+      burstLimit: 5,
+      burstWindowSeconds: 1,
+      status: 'ACTIVE',
+      isDefault: false,
+    });
+
+    const afterBurst = await service.consume(boundKey);
+    expect(afterBurst.allowed).toBe(false);
+    expect(afterBurst.deniedBy).toBe('minute');
+    expect(
+      [...store.keys()].some((key) => key.startsWith('rl:s:key-1:60:')),
+    ).toBe(true);
+  });
 });
+
+function consumeEvalKeys(redis: { eval: jest.Mock }): string[] {
+  const call = redis.eval.mock.calls.find(
+    (entry) => entry[0] === FIXED_WINDOW_LUA || entry[0] === MULTI_WINDOW_LUA,
+  );
+  return (call?.[1] as string[]) ?? [];
+}

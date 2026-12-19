@@ -71,6 +71,9 @@ describe('AuthService', () => {
       update: jest.Mock;
       updateMany: jest.Mock;
     };
+    user: {
+      update: jest.Mock;
+    };
     $transaction: jest.Mock;
   };
   let mailService: {
@@ -101,7 +104,7 @@ describe('AuthService', () => {
       toSessionUser: jest.fn(),
       updatePassword: jest.fn(),
       bumpSessionVersion: jest.fn().mockResolvedValue(1),
-      findById: jest.fn(),
+      findById: jest.fn().mockResolvedValue(existingUser),
     };
 
     jwtService = {
@@ -118,9 +121,17 @@ describe('AuthService', () => {
         create: jest.fn().mockResolvedValue({ id: 'tok-1' }),
         findUnique: jest.fn(),
         update: jest.fn().mockResolvedValue({}),
-        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
-      $transaction: jest.fn().mockImplementation(async (ops: unknown[]) => ops),
+      user: {
+        update: jest.fn().mockResolvedValue({}),
+      },
+      $transaction: jest.fn().mockImplementation(async (arg: unknown) => {
+        if (typeof arg === 'function') {
+          return (arg as (tx: typeof prisma) => unknown)(prisma);
+        }
+        return arg;
+      }),
     };
 
     mailService = {
@@ -233,10 +244,16 @@ describe('AuthService', () => {
 
   it('rejects login with invalid credentials', async () => {
     usersService.findByEmail.mockResolvedValue(null);
+    usersService.validatePassword.mockResolvedValue(false);
 
     await expect(
       authService.login({ email: 'a@example.com', password: 'password1' }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(usersService.validatePassword).toHaveBeenCalledWith(
+      expect.objectContaining({ passwordHash: expect.any(String) }),
+      'password1',
+    );
   });
 
   it('logs in with valid credentials and signs sv+jti claims', async () => {
@@ -269,6 +286,7 @@ describe('AuthService', () => {
 
     await authService.logout('raw-token');
 
+    expect(usersService.findById).toHaveBeenCalledWith('user-1');
     expect(usersService.bumpSessionVersion).toHaveBeenCalledWith('user-1');
     expect(redis.setWithTtl).toHaveBeenCalledWith(
       `${REVOKED_JTI_KEY_PREFIX}abc123`,
@@ -289,6 +307,24 @@ describe('AuthService', () => {
     await authService.logout('raw-token');
 
     expect(usersService.bumpSessionVersion).toHaveBeenCalledWith('user-1');
+  });
+
+  it('does not bump sessionVersion when replaying an already-revoked logout token', async () => {
+    jwtService.verify.mockReturnValue({
+      sub: 'user-1',
+      jti: 'old-jti',
+      exp: Math.floor(Date.now() / 1000) + 60,
+      sv: 0,
+    });
+    usersService.findById.mockResolvedValue({
+      ...existingUser,
+      sessionVersion: 1,
+    });
+
+    await authService.logout('revoked-token');
+
+    expect(usersService.bumpSessionVersion).not.toHaveBeenCalled();
+    expect(redis.setWithTtl).not.toHaveBeenCalled();
   });
 
   it('treats optional Redis denylist read failures as not-revoked (sessionVersion is authoritative)', async () => {
@@ -449,18 +485,32 @@ describe('AuthService', () => {
       usedAt: null,
       expiresAt: new Date(Date.now() + 60_000),
     });
-    usersService.updatePassword.mockResolvedValue(undefined);
+    usersService.hashPassword.mockResolvedValue('new-hash');
 
     await authService.resetPassword({
       token: 'raw-token-value',
       password: 'password2',
     });
 
-    expect(usersService.updatePassword).toHaveBeenCalledWith(
-      'user-1',
-      'password2',
-    );
+    expect(usersService.hashPassword).toHaveBeenCalledWith('password2');
     expect(prisma.$transaction).toHaveBeenCalled();
+    expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'tok-1',
+          usedAt: null,
+        }),
+      }),
+    );
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'user-1' },
+        data: expect.objectContaining({
+          passwordHash: 'new-hash',
+          sessionVersion: { increment: 1 },
+        }),
+      }),
+    );
     expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -470,5 +520,47 @@ describe('AuthService', () => {
         }),
       }),
     );
+  });
+
+  it('allows only one concurrent reset with the same token', async () => {
+    prisma.passwordResetToken.findUnique.mockResolvedValue({
+      id: 'tok-1',
+      userId: 'user-1',
+      tokenHash: 'hash',
+      usedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    usersService.hashPassword.mockResolvedValue('new-hash');
+
+    let remaining = 1;
+    prisma.passwordResetToken.updateMany.mockImplementation(
+      async (args: { where?: { id?: string; usedAt?: null } }) => {
+        if (args.where?.id === 'tok-1' && args.where.usedAt === null) {
+          if (remaining === 1) {
+            remaining = 0;
+            return { count: 1 };
+          }
+          return { count: 0 };
+        }
+        return { count: 0 };
+      },
+    );
+
+    const results = await Promise.allSettled([
+      authService.resetPassword({
+        token: 'raw-token-value',
+        password: 'password2',
+      }),
+      authService.resetPassword({
+        token: 'raw-token-value',
+        password: 'password3',
+      }),
+    ]);
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter((result) => result.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(prisma.user.update).toHaveBeenCalledTimes(1);
   });
 });

@@ -67,6 +67,43 @@ describe('proxy-headers.util', () => {
     expect(headers.authorization).toBeUndefined();
   });
 
+  it('strips untrusted forwarded headers and applies gateway-derived values', () => {
+    const stripped = buildUpstreamRequestHeaders({
+      forwarded: 'for=198.51.100.10',
+      'x-forwarded-for': '198.51.100.10',
+      'x-forwarded-proto': 'https',
+      'x-forwarded-host': 'evil.example',
+      'x-real-ip': '198.51.100.10',
+      'x-request-id': 'rid',
+    });
+
+    expect(stripped.forwarded).toBeUndefined();
+    expect(stripped['x-forwarded-for']).toBeUndefined();
+    expect(stripped['x-forwarded-proto']).toBeUndefined();
+    expect(stripped['x-forwarded-host']).toBeUndefined();
+    expect(stripped['x-real-ip']).toBeUndefined();
+    expect(stripped['x-request-id']).toBe('rid');
+
+    const trusted = buildUpstreamRequestHeaders(
+      {
+        'x-forwarded-for': '198.51.100.10',
+        'x-real-ip': '198.51.100.10',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'evil.example',
+      },
+      {
+        clientIp: '203.0.113.9',
+        forwardedProto: 'http',
+        forwardedHost: 'gateway.local',
+      },
+    );
+
+    expect(trusted['x-forwarded-for']).toBe('203.0.113.9');
+    expect(trusted['x-real-ip']).toBe('203.0.113.9');
+    expect(trusted['x-forwarded-proto']).toBe('http');
+    expect(trusted['x-forwarded-host']).toBe('gateway.local');
+  });
+
   it('filters hop-by-hop response headers', () => {
     const upstream = new Headers({
       'content-type': 'application/json',

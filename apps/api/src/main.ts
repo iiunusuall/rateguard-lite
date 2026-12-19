@@ -5,11 +5,11 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { json, raw, text, urlencoded } from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
+import { configureHttpBodyParsers } from './config/http-body-parsers';
 import {
   assertSafeCorsConfiguration,
   assertSafeGatewayLoopbackConfiguration,
@@ -57,15 +57,7 @@ async function bootstrap() {
 
   app.use(helmet());
   app.use(cookieParser());
-  app.use(json({ limit: maxBodyBytes }));
-  app.use(urlencoded({ extended: true, limit: maxBodyBytes }));
-  app.use(text({ limit: maxBodyBytes }));
-  app.use(
-    raw({
-      type: ['application/octet-stream', 'application/*+octet-stream'],
-      limit: maxBodyBytes,
-    }),
-  );
+  configureHttpBodyParsers(app, maxBodyBytes);
 
   // Never use origin:true / * with credentials. Explicit allowlist only.
   app.enableCors({

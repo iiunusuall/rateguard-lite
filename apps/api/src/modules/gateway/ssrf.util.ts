@@ -94,6 +94,115 @@ export function extractIpv4FromMappedIpv6(hostname: string): string | null {
   return null;
 }
 
+function parseIpv4Octets(value: string): number[] | null {
+  const parts = value.split('.');
+  if (parts.length !== 4) return null;
+  const nums = parts.map((part) => Number(part));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return null;
+  }
+  return nums;
+}
+
+function ipv4FromHextets(hi: number, lo: number): string | null {
+  return dottedQuadFromBytes(
+    (hi >> 8) & 0xff,
+    hi & 0xff,
+    (lo >> 8) & 0xff,
+    lo & 0xff,
+  );
+}
+
+/**
+ * Parse an IPv6 literal into eight 16-bit hextets.
+ * Accepts compressed forms and a trailing dotted IPv4 tail.
+ */
+export function parseIpv6Hextets(hostname: string): number[] | null {
+  const normalized = normalizeIpHostname(hostname).toLowerCase();
+  if (isIP(normalized) !== 6) return null;
+
+  let input = normalized;
+  const lastColon = input.lastIndexOf(':');
+  const last = input.slice(lastColon + 1);
+  if (last.includes('.')) {
+    const octets = parseIpv4Octets(last);
+    if (!octets) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    input = `${input.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const halves = input.split('::');
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const parts = side.split(':');
+    const out: number[] = [];
+    for (const part of parts) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+      out.push(Number.parseInt(part, 16));
+    }
+    return out;
+  };
+
+  let hextets: number[] = [];
+  if (halves.length === 1) {
+    const left = parseSide(halves[0]);
+    if (!left) return null;
+    hextets = left;
+  } else {
+    const left = parseSide(halves[0]);
+    const right = parseSide(halves[1]);
+    if (!left || !right) return null;
+    const fill = 8 - left.length - right.length;
+    if (fill < 0) return null;
+    hextets = [...left, ...Array.from({ length: fill }, () => 0), ...right];
+  }
+
+  return hextets.length === 8 ? hextets : null;
+}
+
+/**
+ * Extract IPv4 embedded in mapped, NAT64, 6to4, or IPv4-compatible IPv6 forms.
+ * Public embeddings stay allowed after the existing IPv4 denylist runs.
+ */
+export function extractEmbeddedIpv4(hostname: string): string | null {
+  const mapped = extractIpv4FromMappedIpv6(hostname);
+  if (mapped) return mapped;
+
+  const hextets = parseIpv6Hextets(hostname);
+  if (!hextets) return null;
+
+  // NAT64 well-known prefix 64:ff9b::/96
+  if (
+    hextets[0] === 0x64 &&
+    hextets[1] === 0xff9b &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0
+  ) {
+    return ipv4FromHextets(hextets[6], hextets[7]);
+  }
+
+  // 6to4 2002:V4ADDR::/48
+  if (hextets[0] === 0x2002) {
+    return ipv4FromHextets(hextets[1], hextets[2]);
+  }
+
+  // Deprecated IPv4-compatible ::/96, excluding unspecified and loopback.
+  const first96Zero = hextets.slice(0, 6).every((part) => part === 0);
+  if (first96Zero) {
+    if (hextets[6] === 0 && (hextets[7] === 0 || hextets[7] === 1)) {
+      return null;
+    }
+    return ipv4FromHextets(hextets[6], hextets[7]);
+  }
+
+  return null;
+}
+
 function isIpv6UnspecifiedOrMulticast(hostname: string): boolean {
   const lower = normalizeIpHostname(hostname).toLowerCase();
   if (isIP(lower) !== 6) return false;
@@ -106,9 +215,9 @@ function isIpv6UnspecifiedOrMulticast(hostname: string): boolean {
 export function isLoopbackIp(hostname: string): boolean {
   const lower = normalizeIpHostname(hostname).toLowerCase();
   if (lower === '::1' || lower === '0:0:0:0:0:0:0:1') return true;
-  const mappedIpv4 = extractIpv4FromMappedIpv6(hostname);
-  if (mappedIpv4) {
-    return isLoopbackIp(mappedIpv4);
+  const embeddedIpv4 = extractEmbeddedIpv4(hostname);
+  if (embeddedIpv4) {
+    return isLoopbackIp(embeddedIpv4);
   }
   const parts = parseIpv4(hostname);
   if (!parts || parts.length !== 4 || parts.some((n) => Number.isNaN(n))) {
@@ -121,9 +230,9 @@ export function isPrivateOrReservedIp(hostname: string): boolean {
   const lower = normalizeIpHostname(hostname).toLowerCase();
   if (isLoopbackIp(hostname)) return true;
 
-  const mappedIpv4 = extractIpv4FromMappedIpv6(hostname);
-  if (mappedIpv4) {
-    return isPrivateOrReservedIp(mappedIpv4);
+  const embeddedIpv4 = extractEmbeddedIpv4(hostname);
+  if (embeddedIpv4) {
+    return isPrivateOrReservedIp(embeddedIpv4);
   }
 
   if (

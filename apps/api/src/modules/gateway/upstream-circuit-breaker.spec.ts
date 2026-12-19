@@ -60,7 +60,7 @@ describe('UpstreamCircuitBreakerRegistry', () => {
     expect(right.tryAcquire('shared-upstream', 1)).toBe(true);
   });
 
-  it('allows multiple HALF_OPEN acquires in one process (documented limitation)', () => {
+  it('allows only one HALF_OPEN probe at a time', () => {
     const registry = new UpstreamCircuitBreakerRegistry({
       failureThreshold: 1,
       openMs: 10,
@@ -68,6 +68,46 @@ describe('UpstreamCircuitBreakerRegistry', () => {
     registry.recordFailure('u', 0);
     expect(registry.getState('u', 20)).toBe('HALF_OPEN');
     expect(registry.tryAcquire('u', 20)).toBe(true);
+    expect(registry.tryAcquire('u', 20)).toBe(false);
+    expect(registry.tryAcquire('u', 21)).toBe(false);
+  });
+
+  it('releases the HALF_OPEN probe after success so later requests proceed', () => {
+    const registry = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 1,
+      openMs: 10,
+    });
+    registry.recordFailure('u', 0);
     expect(registry.tryAcquire('u', 20)).toBe(true);
+    registry.recordSuccess('u');
+    expect(registry.getState('u', 21)).toBe('CLOSED');
+    expect(registry.tryAcquire('u', 21)).toBe(true);
+    expect(registry.tryAcquire('u', 21)).toBe(true);
+  });
+
+  it('releases the HALF_OPEN probe after failure and re-opens the circuit', () => {
+    const registry = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 1,
+      openMs: 10,
+    });
+    registry.recordFailure('u', 0);
+    expect(registry.tryAcquire('u', 20)).toBe(true);
+    registry.recordFailure('u', 21);
+    expect(registry.getState('u', 21)).toBe('OPEN');
+    expect(registry.tryAcquire('u', 21)).toBe(false);
+    expect(registry.getState('u', 40)).toBe('HALF_OPEN');
+    expect(registry.tryAcquire('u', 40)).toBe(true);
+  });
+
+  it('releases an unfinished HALF_OPEN probe without closing the circuit', () => {
+    const registry = new UpstreamCircuitBreakerRegistry({
+      failureThreshold: 1,
+      openMs: 10,
+    });
+    registry.recordFailure('u', 0);
+    expect(registry.tryAcquire('u', 20)).toBe(true);
+    registry.releaseProbe('u');
+    expect(registry.getState('u', 21)).toBe('HALF_OPEN');
+    expect(registry.tryAcquire('u', 21)).toBe(true);
   });
 });

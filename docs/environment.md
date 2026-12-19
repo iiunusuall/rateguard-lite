@@ -9,7 +9,7 @@ Authoritative placeholders live in the root `.env.example`. Do not commit real `
 | `NODE_ENV` | `development` / `test` / `production` |
 | `PORT` | API listen port (default `3000`) |
 | `DATABASE_URL` | PostgreSQL URL for host-run API |
-| `REDIS_URL` | Redis URL for host-run API |
+| `REDIS_URL` | Redis URL for host-run API. With Compose Redis AUTH, use `redis://:PASSWORD@localhost:6379`. |
 | `JWT_SECRET` | Required; use a long random secret (≥ 32 chars) |
 | `JWT_EXPIRES_IN` | e.g. `1h` |
 | `CORS_ORIGIN` | Explicit web origin(s), e.g. `http://localhost:3001`. **Must not be `*` in production** (startup fails). Comma-separated allowlist supported. |
@@ -59,10 +59,11 @@ Without SMTP, invitation copy-link sharing still works. In **production**, passw
 |----------|--------|
 | `POSTGRES_USER` / `POSTGRES_DB` | Defaults `rateguard` / `rateguard_lite` |
 | `POSTGRES_PASSWORD` | **Required** — no weak Compose default |
+| `REDIS_PASSWORD` | **Required** — Compose Redis `requirepass`; no weak default |
 | `POSTGRES_PORT` / `REDIS_PORT` | Host loopback publish ports (default 5432 / 6379) |
 | `API_DATABASE_URL` | Optional override when API runs in Compose (`…@postgres:5432…`) |
-| `API_REDIS_URL` | Optional override (`redis://redis:6379`) |
-| `API_PORT` | Host publish port for the API container |
+| `API_REDIS_URL` | Optional override (`redis://:PASSWORD@redis:6379`) |
+| `API_PORT` | Host loopback publish port for the API container (default 3000) |
 | `PRISMA_MIGRATE_ON_START` | `true` to run `migrate deploy` on API container start (default `false`) |
 
 When the API runs **inside** Compose, use service DNS names for DB/Redis unless you set `API_*` overrides. See [docker.md](docker.md).

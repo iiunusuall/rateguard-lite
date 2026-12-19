@@ -57,6 +57,16 @@ describe('ApiKeyRateLimitGuard infrastructure failures', () => {
           ),
       } as never,
       { record } as never,
+      {
+        upstream: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'up-1',
+            projectId: 'proj-1',
+            slug: 'acme',
+            status: 'ACTIVE',
+          }),
+        },
+      } as never,
     );
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(
@@ -94,10 +104,42 @@ describe('ApiKeyRateLimitGuard infrastructure failures', () => {
           throw new Error('analytics down');
         },
       } as never,
+      {
+        upstream: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'up-1',
+            projectId: 'proj-1',
+            slug: 'acme',
+            status: 'ACTIVE',
+          }),
+        },
+      } as never,
     );
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+  });
+
+  it('does not consume quota when the gateway upstream is missing or inactive', async () => {
+    const consume = jest.fn();
+    const touchLastUsed = jest.fn();
+    const guard = new ApiKeyRateLimitGuard(
+      {
+        findActiveByRawKey: jest.fn().mockResolvedValue(apiKey()),
+        touchLastUsed,
+      } as never,
+      { consume } as never,
+      { record: jest.fn() } as never,
+      {
+        upstream: {
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
+      } as never,
+    );
+
+    await expect(guard.canActivate(context())).resolves.toBe(true);
+    expect(consume).not.toHaveBeenCalled();
+    expect(touchLastUsed).toHaveBeenCalled();
   });
 });

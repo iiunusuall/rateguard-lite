@@ -12,7 +12,8 @@ COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 
 WORKDIR /app/apps/api
-RUN npx prisma@7 generate
+# prisma.config.ts requires DATABASE_URL even for generate; the value is unused.
+RUN DATABASE_URL="postgresql://prisma:prisma@127.0.0.1:5432/prisma?schema=public" npx prisma generate
 RUN npm run build -w @rateguard/shared
 RUN npm run build -w @rateguard/api
 
@@ -38,6 +39,7 @@ WORKDIR /app/apps/api
 
 EXPOSE 3000
 
+# Prisma CLI is installed in the production image. Do not download it with npx at startup.
 # Migrations are opt-in via PRISMA_MIGRATE_ON_START=true.
 # Prefer an explicit `prisma migrate deploy` step in production (see docs/database.md).
-CMD ["sh", "-c", "if [ \"$PRISMA_MIGRATE_ON_START\" = \"true\" ]; then npx prisma@7 migrate deploy; fi; exec node dist/main.js"]
+CMD ["sh", "-c", "if [ \"$PRISMA_MIGRATE_ON_START\" = \"true\" ]; then npx --no-install prisma migrate deploy; fi; exec node dist/main.js"]

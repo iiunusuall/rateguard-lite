@@ -29,6 +29,13 @@ export const GENERIC_REGISTER_MESSAGE =
 
 export const REVOKED_JTI_KEY_PREFIX = 'auth:revoked:jti:';
 
+/**
+ * bcrypt hash used only to keep unknown-email login timing close to a real
+ * password comparison. Cost matches UsersService (12).
+ */
+const DUMMY_PASSWORD_HASH =
+  '$2b$12$0rPOA5JZs6iLpNCQ3aFPe.JiK6ECeBj3KDx8sggYO4hkkCzOA5AaK';
+
 export type AuthSessionPayload = {
   accessToken: string;
   tokenType: 'Bearer';
@@ -111,6 +118,12 @@ export class AuthService {
   async login(dto: LoginDto): Promise<AuthSessionPayload> {
     const user = await this.usersService.findByEmail(dto.email);
     if (!user) {
+      await this.usersService.validatePassword(
+        { passwordHash: DUMMY_PASSWORD_HASH } as Parameters<
+          UsersService['validatePassword']
+        >[0],
+        dto.password,
+      );
       throw new UnauthorizedException('Invalid credentials');
     }
 
@@ -156,18 +169,25 @@ export class AuthService {
       return;
     }
 
-    let payload: { sub?: string; jti?: string; exp?: number };
+    let payload: { sub?: string; jti?: string; exp?: number; sv?: number };
     try {
       payload = this.jwtService.verify(rawToken) as {
         sub?: string;
         jti?: string;
         exp?: number;
+        sv?: number;
       };
     } catch {
       return;
     }
 
-    if (!payload.sub) {
+    if (!payload.sub || typeof payload.sv !== 'number') {
+      return;
+    }
+
+    const user = await this.usersService.findById(payload.sub);
+    if (!user || user.sessionVersion !== payload.sv) {
+      // Already-revoked or unknown sessions must not bump a newer login.
       return;
     }
 
@@ -286,24 +306,39 @@ export class AuthService {
       throw new BadRequestException('Invalid or expired reset token');
     }
 
-    await this.usersService.updatePassword(record.userId, dto.password);
-
+    const passwordHash = await this.usersService.hashPassword(dto.password);
     const usedAt = new Date();
-    // Single-use: mark this token and invalidate any other unused tokens for the user.
-    await this.prisma.$transaction([
-      this.prisma.passwordResetToken.update({
-        where: { id: record.id },
+
+    await this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: {
+          id: record.id,
+          usedAt: null,
+          expiresAt: { gt: usedAt },
+        },
         data: { usedAt },
-      }),
-      this.prisma.passwordResetToken.updateMany({
+      });
+      if (consumed.count !== 1) {
+        throw new BadRequestException('Invalid or expired reset token');
+      }
+
+      await tx.user.update({
+        where: { id: record.userId },
+        data: {
+          passwordHash,
+          sessionVersion: { increment: 1 },
+        },
+      });
+
+      await tx.passwordResetToken.updateMany({
         where: {
           userId: record.userId,
           usedAt: null,
           id: { not: record.id },
         },
         data: { usedAt },
-      }),
-    ]);
+      });
+    });
 
     await this.auditService.write({
       action: 'PASSWORD_RESET_COMPLETED',

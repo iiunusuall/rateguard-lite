@@ -23,6 +23,8 @@ const BLOCKED_REQUEST = new Set([
   'cookie',
   'set-cookie',
   'authorization',
+  'forwarded',
+  'x-real-ip',
 ]);
 
 export type BuildUpstreamHeadersOptions = {
@@ -31,7 +33,22 @@ export type BuildUpstreamHeadersOptions = {
    * Never sourced from the inbound request. Caller Authorization cannot override this.
    */
   configuredAuthorization?: string;
+  /** Client IP resolved by RateGuard (respects trusted-proxy configuration). */
+  clientIp?: string;
+  /** Request protocol as seen by RateGuard after trusted-proxy handling. */
+  forwardedProto?: string;
+  /** Host as seen by RateGuard after trusted-proxy handling. */
+  forwardedHost?: string;
 };
+
+function isUntrustedForwardedHeader(name: string): boolean {
+  return name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-');
+}
+
+function trustedHeaderValue(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
 
 /**
  * Upstream rate-limit headers use the same names as RateGuard's own limits.
@@ -57,7 +74,7 @@ export function buildUpstreamRequestHeaders(
     if (HOP_BY_HOP.has(name) || BLOCKED_REQUEST.has(name)) {
       continue;
     }
-    if (name.startsWith('proxy-')) {
+    if (name.startsWith('proxy-') || isUntrustedForwardedHeader(name)) {
       continue;
     }
     headers[name] = Array.isArray(value) ? value.join(', ') : String(value);
@@ -67,6 +84,20 @@ export function buildUpstreamRequestHeaders(
   if (configured) {
     // Always applied after the inbound pass so caller Authorization cannot win.
     headers.authorization = configured;
+  }
+
+  const clientIp = trustedHeaderValue(options?.clientIp);
+  if (clientIp) {
+    headers['x-forwarded-for'] = clientIp;
+    headers['x-real-ip'] = clientIp;
+  }
+  const forwardedProto = trustedHeaderValue(options?.forwardedProto);
+  if (forwardedProto) {
+    headers['x-forwarded-proto'] = forwardedProto;
+  }
+  const forwardedHost = trustedHeaderValue(options?.forwardedHost);
+  if (forwardedHost) {
+    headers['x-forwarded-host'] = forwardedHost;
   }
 
   return headers;

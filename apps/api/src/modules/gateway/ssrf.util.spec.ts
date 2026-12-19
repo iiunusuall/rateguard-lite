@@ -125,6 +125,39 @@ describe('ssrf.util', () => {
     expect(isPrivateOrReservedIp('2001:db8::1')).toBe(false);
   });
 
+  it('rejects NAT64, 6to4, and IPv4-compatible embeddings of blocked IPv4', () => {
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[64:ff9b::a9fe:a9fe]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[2002:7f00:1::]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[::127.0.0.1]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+    expect(() =>
+      assertSafeUpstreamUrlSyntax('http://[64:ff9b::169.254.169.254]/'),
+    ).toThrow(UnsafeUpstreamUrlError);
+
+    expect(isPrivateOrReservedIp('64:ff9b::a9fe:a9fe')).toBe(true);
+    expect(isPrivateOrReservedIp('2002:7f00:1::')).toBe(true);
+    expect(isPrivateOrReservedIp('::127.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('::7f00:1')).toBe(true);
+    expect(isPrivateOrReservedIp('2002:a00:1::')).toBe(true);
+  });
+
+  it('allows public IPv4 embeddings and ordinary public IPv6', () => {
+    expect(
+      assertSafeUpstreamUrlSyntax('http://[64:ff9b::808:808]/').hostname,
+    ).toBe('[64:ff9b::808:808]');
+    expect(
+      assertSafeUpstreamUrlSyntax('https://[2002:808:808::1]/').hostname,
+    ).toBe('[2002:808:808::1]');
+    expect(isPrivateOrReservedIp('64:ff9b::808:808')).toBe(false);
+    expect(isPrivateOrReservedIp('2002:808:808::1')).toBe(false);
+    expect(isPrivateOrReservedIp('2001:db8::1')).toBe(false);
+  });
+
   it('joins base URL, path, and query safely', () => {
     expect(joinUpstreamUrl('https://api.example.com/base', 'users/1', 'x=1')).toBe(
       'https://api.example.com/base/users/1?x=1',

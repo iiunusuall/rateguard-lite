@@ -21,14 +21,14 @@ PowerShell:
 Copy-Item .env.example .env
 ```
 
-3. Set at least **`POSTGRES_PASSWORD`** and **`JWT_SECRET`** (≥ 32 chars) in `.env`. Compose will not start Postgres without `POSTGRES_PASSWORD`.
+3. Set at least **`POSTGRES_PASSWORD`**, **`REDIS_PASSWORD`**, and **`JWT_SECRET`** (≥ 32 chars) in `.env`. Align `DATABASE_URL` with `POSTGRES_*` and put the Redis password in `REDIS_URL` (`redis://:PASSWORD@localhost:6379`). Compose will not start Postgres or Redis without those passwords.
 4. Start data stores:
 
 ```bash
 docker compose up -d postgres redis
 ```
 
-Postgres/Redis listen on **localhost only** by default (see [docker.md](docker.md)).
+Postgres/Redis/API Compose ports listen on **localhost only** by default (see [docker.md](docker.md)).
 
 5. Install dependencies from the monorepo root:
 
@@ -54,6 +54,10 @@ npm run dev:web
 - Web: http://localhost:3001
 
 Register the first account in the UI. Registration creates a personal organization and default project.
+
+Confirm the API is ready with `GET http://localhost:3000/v1/health/ready`. `GET /v1/health` is a dashboard summary and can return HTTP 200 with `"status":"degraded"`.
+
+After the first successful migrate, take a host backup with `npm run db:backup`. Restore is a separate host CLI command and is destructive; see [database.md](database.md).
 
 ### Optional features
 
